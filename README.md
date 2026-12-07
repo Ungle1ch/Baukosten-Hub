@@ -90,3 +90,5 @@ Fehler: `{ ok:false, code, error }` (401 = Token-Problem). CORS: POSTs als
 - Anhänge werden nicht angezeigt? → Datei-Freigabe „jeder mit dem Link“ wird beim Upload automatisch gesetzt; Vorschau-Bilder laden über `drive.google.com/thumbnail`.
 - Alte Daten verschwunden? → `setup()` ist idempotent; Restore nur über „Backup wiederherstellen" (überschreibt alles, mit Confirm).
 - SW-Cache: v5 lädt `index.html`/`app.js` network-first → nach Push reicht Neuladen (`Strg+F5`).
+
+- **SW-Updates/Rollout:** Pages cached bis zu 10 Min. (Edge). Der Service Worker fetcht eigene Dateien mit `?v=<SW_VERSION>` + `no-store` und registriert sich als `sw.js?v=<SW_VERSION>` – dadurch kommen Updates sofort durch. Auf dem Endgerät ggf. alten SW entfernen (chrome://serviceworker-internals → Unregister) bzw. PWA neu installieren.
