@@ -5,7 +5,8 @@
  *    (damit App-Updates sofort greifen), Cache nur als Offline-Fallback
  *  - Fremdanbieter (CDN, Fonts): CACHE-FIRST, damit die App offline startet
  * ========================================================================== */
-const CACHE_NAME = 'baukosten-hub-v6';
+const CACHE_NAME = 'baukosten-hub-v7';
+const SW_VERSION = '7'; // Query-Param fürs Fetch – umgeht den Fastly/Pages-Edge-Cache (max-age=600)
 
 const APP_SHELL = [
   './',
@@ -46,11 +47,14 @@ self.addEventListener('fetch', (event) => {
   const isOwn = url.origin === location.origin;
 
   // Navigationen & eigene Dateien: Network-First (Update-freundlich).
-  // WICHTIG: cache:'no-store' – umgeht den HTTP-Cache (GitHub Pages cached max-age=600),
-  // sonst kann eine alte index.html/app.js geladen werden und die App bleibt stehen/leer.
+  // WICHTIG: cache:'no-store' + Versions-Query – umgeht HTTP-Cache UND den
+  // Fastly/Pages-Edge-Cache (max-age=600), sonst kann eine alte index.html/app.js
+  // geladen werden und die App bleibt stehen/leer.
   if (req.mode === 'navigate' || isOwn) {
+    const vurl = new URL(req.url);
+    if (!vurl.searchParams.has('v')) vurl.searchParams.set('v', SW_VERSION);
     event.respondWith(
-      fetch(req, { cache: 'no-store' })
+      fetch(vurl, { cache: 'no-store' })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
