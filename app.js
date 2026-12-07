@@ -3,7 +3,6 @@
  * Baukosten Hub – Frontend-Logik v4 (Gesamt-Kostenübersicht + Anhänge)
  * - 4 Tabs: Übersicht / Zahlungen / Offen-Geplant / Auswertungen + Menü-Seiten
  * - Status bezahlt/offen/geplant, Firma, Fällig am, Finanzierungsquelle
- * - 50/50-Ausgleich als kleine Kachel (nur bezahlte Posten)
  * - Anhänge (Bilder/PDF) pro Zahlung: Upload nach Google Drive, Vorschau-Modal,
  *   Schnell-Upload, FAB-Speed-Dial mit Kamera; Bilder clientseitig komprimiert
  * - UX: verschlanktes Modal (Details-Fold, sticky Footer), Undo beim Löschen,
@@ -333,7 +332,6 @@ function renderUebersicht() {
 
   renderGewerkProgress(s);
   renderPersonBar(s);
-  renderAusgleich(s);
   renderNextDue();
   renderLastPaid();
 }
@@ -380,31 +378,6 @@ function renderPersonBar(s) {
   $('#personBarLabels').innerHTML = `
     <span style="color:${COLOR_A}">● ${esc(a)}: ${esc(fmtEUR(s.paidA))} (${fmtPct(pctA)})</span>
     <span style="color:${COLOR_B}">● ${esc(b)}: ${esc(fmtEUR(s.paidB))} (${fmtPct(total > 0 ? 100 - pctA : 0)})</span>`;
-}
-
-function renderAusgleich(s) {
-  const a = state.config?.nameA || 'Person A', b = state.config?.nameB || 'Person B';
-  const el = $('#ausgleichText');
-  if (Math.abs(s.settle) < 0.005) el.textContent = 'Ausgeglichen ✓ – keiner schuldet dem anderen etwas.';
-  else if (s.settle > 0) el.innerHTML = `Ausgleich: <b>${esc(b)} → ${esc(a)}</b> ${esc(fmtEUR(s.settle))}`;
-  else el.innerHTML = `Ausgleich: <b>${esc(a)} → ${esc(b)}</b> ${esc(fmtEUR(-s.settle))}`;
-}
-
-function renderAusgleichDetail() {
-  const s = computeStats();
-  const a = state.config?.nameA || 'Person A', b = state.config?.nameB || 'Person B';
-  $('#ausgleichDetail').innerHTML = `
-    <div class="flex justify-between"><span>${esc(a)} bezahlt:</span><b>${esc(fmtEUR(s.paidA))}</b></div>
-    <div class="flex justify-between"><span>${esc(a)} Soll-Anteil:</span><b>${esc(fmtEUR(s.shareA))}</b></div>
-    <div class="flex justify-between"><span>${esc(b)} bezahlt:</span><b>${esc(fmtEUR(s.paidB))}</b></div>
-    <div class="flex justify-between"><span>${esc(b)} Soll-Anteil:</span><b>${esc(fmtEUR(s.shareB))}</b></div>
-    <div class="h-px bg-slate-200 dark:bg-slate-700 my-1"></div>
-    <div class="flex justify-between text-base">${Math.abs(s.settle) < 0.005
-      ? '<span class="text-emerald-500 font-bold">Ausgeglichen ✓</span>'
-      : s.settle > 0
-        ? `<span><b>${esc(b)}</b> überweist an <b>${esc(a)}</b>:</span><b class="text-indigo-500">${esc(fmtEUR(s.settle))}</b>`
-        : `<span><b>${esc(a)}</b> überweist an <b>${esc(b)}</b>:</span><b class="text-cyan-500">${esc(fmtEUR(-s.settle))}</b>`}
-    </div>`;
 }
 
 function dueItemHtml(p) {
@@ -1387,10 +1360,6 @@ function init() {
   $$('#paidModal [data-close-paid]').forEach((el) => el.addEventListener('click', closePaidModal));
   $('#paidForm').addEventListener('submit', submitPaid);
 
-  // Ausgleich-Detail
-  $('#ausgleichCard').addEventListener('click', () => { renderAusgleichDetail(); const m = $('#ausgleichModal'); m.classList.remove('hidden'); m.classList.add('flex'); icons(); });
-  $$('#ausgleichModal [data-close-ausgleich]').forEach((el) => el.addEventListener('click', () => { const m = $('#ausgleichModal'); m.classList.add('hidden'); m.classList.remove('flex'); }));
-
   // Zahlungen: Suche, Sortierung, Klicks (delegiert)
   $('#searchInput').addEventListener('input', (e) => { state.filter.q = e.target.value; renderTransactions(); });
   $('#sortSel').addEventListener('change', (e) => { state.sort = e.target.value; renderTransactions(); });
@@ -1409,13 +1378,12 @@ function init() {
   // Escape schließt das oberste offene Modal
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    const open = ['#attachModal', '#paymentModal', '#paidModal', '#ausgleichModal', '#menuModal']
+    const open = ['#attachModal', '#paymentModal', '#paidModal', '#menuModal']
       .map((s) => $(s)).find((m) => m && !m.classList.contains('hidden'));
     if (!open) return;
     if (open.id === 'attachModal') closeAttachModal();
     else if (open.id === 'paymentModal') closePaymentModal();
     else if (open.id === 'paidModal') closePaidModal();
-    else if (open.id === 'ausgleichModal') open.classList.add('hidden'), open.classList.remove('flex');
     else closeMenu();
   });
 

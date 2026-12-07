@@ -49,6 +49,9 @@
     :root { color-scheme: light; }
     html.dark { color-scheme: dark; }
     * { -webkit-tap-highlight-color: transparent; }
+    /* Kein horizontales Scrollen auf Mobile; Grid-Kinder dürfen schrumpfen (sonst quellen Karten bei langem Text auf) */
+    html, body { overflow-x: clip; }
+    .grid > * { min-width: 0; }
     body {
       font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
       background:
@@ -373,17 +376,6 @@
     </div>
   </div>
 
-  <!-- ======================= AUSGLEICH-DETAIL-MODAL ======================= -->
-  <div id="ausgleichModal" class="fixed inset-0 z-[95] hidden items-center justify-center p-4">
-    <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" data-close-ausgleich></div>
-    <div class="card modal-panel relative w-full max-w-md p-6">
-      <h3 class="text-lg font-extrabold tracking-tight mb-3 flex items-center gap-2"><i data-lucide="scale" class="w-5 h-5 text-indigo-500"></i> Ausgleich 50/50 – Detail</h3>
-      <div id="ausgleichDetail" class="text-sm space-y-2"></div>
-      <p class="text-xs text-slate-500 dark:text-slate-400 mt-3">Nur Zahlungen mit Status „bezahlt" werden berücksichtigt.</p>
-      <button class="btn-ghost w-full mt-4" data-close-ausgleich>Schließen</button>
-    </div>
-  </div>
-
   <!-- ======================= ANHÄNGE-MODAL (Vorschau & Upload) ======================= -->
   <div id="attachModal" class="fixed inset-0 z-[95] hidden items-center justify-center p-4">
     <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" data-close-attach></div>
@@ -476,18 +468,11 @@
             <div id="gewerkProgress" class="space-y-3.5"></div>
           </div>
 
-          <div class="grid lg:grid-cols-2 gap-4 sm:gap-5">
-            <div class="card p-5 sm:p-6">
-              <h3 class="font-bold tracking-tight flex items-center gap-2 mb-3"><i data-lucide="users" class="w-5 h-5 text-indigo-500"></i> Wer hat gezahlt</h3>
-              <div id="personBarWrap">
-                <div class="w-full h-5 rounded-full overflow-hidden flex bg-slate-200/70 dark:bg-slate-800" id="personBar"></div>
-                <div class="flex justify-between text-xs mt-2 font-semibold" id="personBarLabels"></div>
-              </div>
-            </div>
-            <div class="card p-5 sm:p-6 cursor-pointer hover:ring-2 hover:ring-indigo-400/50 transition" id="ausgleichCard" title="Detail anzeigen">
-              <h3 class="font-bold tracking-tight flex items-center gap-2 mb-2"><i data-lucide="scale" class="w-5 h-5 text-indigo-500"></i> Ausgleich 50/50</h3>
-              <div id="ausgleichText" class="text-sm font-semibold text-slate-600 dark:text-slate-300">–</div>
-              <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-1">Klick für Detailrechnung</p>
+          <div class="card p-5 sm:p-6">
+            <h3 class="font-bold tracking-tight flex items-center gap-2 mb-3"><i data-lucide="users" class="w-5 h-5 text-indigo-500"></i> Wer hat gezahlt</h3>
+            <div id="personBarWrap">
+              <div class="w-full h-5 rounded-full overflow-hidden flex bg-slate-200/70 dark:bg-slate-800" id="personBar"></div>
+              <div class="flex justify-between flex-wrap gap-x-3 text-xs mt-2 font-semibold" id="personBarLabels"></div>
             </div>
           </div>
 
