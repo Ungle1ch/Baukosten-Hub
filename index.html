@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Baukosten Hub – Gesamt-Kostenübersicht</title>
   <meta name="description" content="PWA zur Verwaltung von Fertighaus-Baukosten: Gesamtkosten, Zahler, offene Posten, Budget & Finanzierung." />
-  <meta name="theme-color" content="#4f46e5" />
+  <meta name="theme-color" content="#4e48d6" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon-192.png" />
@@ -212,7 +212,7 @@
     <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm"></div>
     <div class="card modal-panel relative w-full max-w-md p-7 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center gap-3 mb-1">
-        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-700 flex items-center justify-center text-white shadow-glow"><i data-lucide="home" class="w-6 h-6"></i></div>
+        <div class="w-11 h-11 rounded-2xl overflow-hidden shadow-glow shrink-0"><img src="icon.svg" class="w-full h-full" alt="Baukosten Hub" /></div>
         <div><h1 class="text-xl font-extrabold tracking-tight">Baukosten Hub</h1><p class="text-xs text-slate-500 dark:text-slate-400">Erstkonfiguration</p></div>
       </div>
       <p class="text-sm text-slate-500 dark:text-slate-400 mt-3 mb-5">Verbinde die App mit deiner Google-Tabelle, lege das Zugriffs-Token fest und benenne die beiden Bauherren.</p>
@@ -401,7 +401,7 @@
     <!-- Sidebar (Desktop) -->
     <aside class="hidden lg:flex flex-col fixed inset-y-0 left-0 w-72 p-5 gap-2 border-r border-slate-200/60 dark:border-slate-800/60 bg-white/40 dark:bg-slate-950/40 backdrop-blur-xl z-30">
       <div class="flex items-center gap-3 px-2 py-3 mb-2">
-        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-700 flex items-center justify-center text-white shadow-glow shrink-0"><i data-lucide="home" class="w-6 h-6"></i></div>
+        <div class="w-11 h-11 rounded-2xl overflow-hidden shadow-glow shrink-0"><img src="icon.svg" class="w-full h-full" alt="Baukosten Hub" /></div>
         <div class="min-w-0"><div class="font-extrabold tracking-tight truncate">Baukosten Hub</div><div class="text-xs text-slate-500 dark:text-slate-400 truncate" id="sidebarNames">–</div></div>
       </div>
       <nav class="flex flex-col gap-1 mt-2" id="sideNav">
@@ -425,7 +425,7 @@
 
         <header class="flex items-center justify-between mb-6">
           <div class="flex items-center gap-2.5">
-            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-700 flex items-center justify-center text-white lg:hidden"><i data-lucide="home" class="w-5 h-5"></i></div>
+            <div class="w-9 h-9 rounded-xl overflow-hidden lg:hidden"><img src="icon.svg" class="w-full h-full" alt="Baukosten Hub" /></div>
             <div>
               <h2 class="text-xl lg:text-2xl font-extrabold tracking-tight" id="pageTitle">Übersicht</h2>
               <p class="text-xs lg:text-sm text-slate-500 dark:text-slate-400" id="pageSubtitle">Gesamtkosten &amp; Status</p>

@@ -1450,7 +1450,7 @@ function init() {
   // PWA: Service Worker – Query-Param + updateViaCache:'none', damit sw.js selbst
   // nie aus dem HTTP-Cache kommt (sonst aktualisieren sich Updates nicht zuverlässig)
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=7', { updateViaCache: 'none' }).catch((e) => console.warn(e)));
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=8', { updateViaCache: 'none' }).catch((e) => console.warn(e)));
   }
 
   if (state.config?.scriptUrl && state.config?.token) { applyNames(); hideSetup(); loadAll(); }
