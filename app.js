@@ -1080,3 +1080,382 @@ async function submitPayment(ev) {
     const pend = state.pendingAttachments.slice();
     for (let i = 0; i < pend.length; i++) {
       btn.innerHTML = `<span class="spinner"></span> Upload ${i + 1}/${pend.length} …`;
+      const prep = await prepareFileForUpload(pend[i].file);
+      const up = await apiPost({ action: 'uploadAttachment', paymentId: targetId, name: prep.name, mimeType: prep.mimeType, dataBase64: prep.dataBase64 });
+      if (up.ok !== true) throw new ApiError(up.error || 'Upload fehlgeschlagen', up.code || 500);
+      const pi = state.payments.findIndex((x) => x.ID === targetId);
+      if (pi >= 0) {
+        state.payments[pi].Anhaenge = Array.isArray(state.payments[pi].Anhaenge) ? state.payments[pi].Anhaenge : [];
+        state.payments[pi].Anhaenge.push(up.attachment);
+      }
+    }
+    if (pend.length) toast(`${pend.length} Anhang${pend.length > 1 ? 'e' : ''} hochgeladen`);
+    setSyncStatus('Synchronisiert', true);
+    closePaymentModal();
+    renderAll();
+  } catch (err) {
+    if (err.code === 401) { showSetup(true, 'Token ungültig – bitte Setup prüfen.'); return; }
+    if (!state.editingId) state.payments = state.payments.filter((x) => !String(x.ID).startsWith('temp-'));
+    renderAll();
+    toast('Speichern fehlgeschlagen: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false; btn.innerHTML = old; icons();
+  }
+}
+
+/* ------------------------------ markPaid / delete ------------------------ */
+function openPaidModal(id) {
+  const p = state.payments.find((x) => x.ID === id);
+  if (!p) return;
+  state.paidTargetId = id;
+  $('#paidId').value = id;
+  $('#paidModalTitle').textContent = `${p.Titel} · ${fmtEUR(p.Betrag)}`;
+  $('#paidDate').value = todayISO();
+  renderPaidPersonOptions(p.Gezahlt_Von);
+  const m = $('#paidModal'); m.classList.remove('hidden'); m.classList.add('flex');
+  icons();
+}
+function closePaidModal() { const m = $('#paidModal'); m.classList.add('hidden'); m.classList.remove('flex'); state.paidTargetId = null; }
+
+function renderPaidPersonOptions(prefill = '') {
+  const a = state.config?.nameA || 'Person A', b = state.config?.nameB || 'Person B';
+  const sel = $('#paidPerson');
+  sel.innerHTML = `<option value="${esc(a)}">${esc(a)}</option><option value="${esc(b)}">${esc(b)}</option><option value="${esc(BOTH)}">${esc(BOTH)} (gemeinsam)</option>`;
+  sel.value = prefill || a;
+}
+
+async function submitPaid(ev) {
+  ev.preventDefault();
+  const id = $('#paidId').value;
+  try {
+    const res = await apiPost({ action: 'markPaid', id, datum: $('#paidDate').value, gezahltVon: $('#paidPerson').value });
+    if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
+    const i = state.payments.findIndex((x) => x.ID === id);
+    if (i >= 0) state.payments.splice(i, 1, res.payment);
+    setSyncStatus('Als bezahlt markiert', true);
+    closePaidModal();
+    renderAll();
+    toast('Als bezahlt markiert ✓');
+  } catch (err) {
+    if (err.code === 401) { showSetup(true, 'Token ungültig – bitte Setup prüfen.'); return; }
+    toast('Fehler: ' + err.message, 'error');
+  }
+}
+
+function deletePayment(id) {
+  if (!id || String(id).startsWith('temp-')) { toast('Wird noch synchronisiert', 'info'); return; }
+  const p = state.payments.find((x) => x.ID === id);
+  if (!p) return;
+  const snapshot = state.payments;
+  // optimistisch entfernen, Server-Löschung nach 6 s (Undo-Fenster)
+  state.payments = state.payments.filter((x) => x.ID !== id);
+  renderAll();
+  let cancelled = false;
+  const timer = setTimeout(async () => {
+    if (cancelled) return;
+    try {
+      const res = await apiPost({ action: 'deletePayment', id });
+      if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
+      setSyncStatus('Eintrag gelöscht', true);
+      toast('Eintrag gelöscht (Anhänge im Drive-Papierkorb)');
+    } catch (err) {
+      if (cancelled) return;
+      state.payments = snapshot; renderAll();
+      if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
+      toast('Löschen fehlgeschlagen: ' + err.message, 'error');
+    }
+  }, 6000);
+  toast(`„${p.Titel || 'Eintrag'}“ wird gelöscht …`, 'info', 'Rückgängig', () => {
+    cancelled = true;
+    clearTimeout(timer);
+    state.payments = snapshot;
+    renderAll();
+    toast('Löschen abgebrochen', 'info');
+  }, 6500);
+}
+
+/* ------------------------------ Save Budget / Financing ------------------ */
+async function saveBudget() {
+  const btn = $('#saveBudgetBtn');
+  const payload = { action: 'saveBudget', budget: GEWERKE.map((g) => ({
+    Gewerk: g, Geplantes_Budget: Number($('#budgetEditor input[data-gewerk="' + CSS.escape(g) + '"]')?.value) || 0
+  })) };
+  btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '<span class="spinner"></span> …';
+  try {
+    const res = await apiPost(payload);
+    if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
+    state.budget = payload.budget;
+    setSyncStatus('Budget gespeichert', true);
+    renderUebersicht();
+    toast('Budget gespeichert');
+  } catch (err) {
+    if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
+    toast('Fehler: ' + err.message, 'error');
+  } finally { btn.disabled = false; btn.innerHTML = old; icons(); }
+}
+
+async function saveFinancing() {
+  const btn = $('#saveFinBtn');
+  const list = collectFinancingFromEditor();
+  btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '<span class="spinner"></span> …';
+  try {
+    const res = await apiPost({ action: 'saveFinancing', financing: list });
+    if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
+    setSyncStatus('Finanzierung gespeichert', true);
+    await loadAll();
+    toast('Finanzierung gespeichert (' + (res.saved ?? list.length) + ' Quellen)');
+  } catch (err) {
+    if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
+    toast('Fehler: ' + err.message, 'error');
+  } finally { btn.disabled = false; btn.innerHTML = old; icons(); }
+}
+
+/* ------------------------------ Backup & Restore ------------------------- */
+function exportBackup() {
+  const data = {
+    app: 'Baukosten Hub', version: 3, exportedAt: new Date().toISOString(),
+    personen: { A: state.config?.nameA || '', B: state.config?.nameB || '' },
+    payments: state.payments, budget: state.budget, financing: state.financing
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'baukosten-backup_' + todayISO() + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast(`Backup heruntergeladen (${state.payments.length} Zahlungen)`);
+}
+
+async function restoreBackupFile(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (e) { toast('Keine gültige JSON-Datei', 'error'); return; }
+  if (!data || !Array.isArray(data.payments)) { toast('Backup enthält keine payments', 'error'); return; }
+  const ok = confirm(`⚠️ Wiederherstellen überschreibt ALLE Daten in der Tabelle!\n\nBackup v${data.version || '?'} enthält ${data.payments.length} Zahlungen, ${Array.isArray(data.budget) ? data.budget.length : 0} Budgets, ${Array.isArray(data.financing) ? data.financing.length : 0} Finanzierungen.\n\nFortfahren?`);
+  if (!ok) return;
+  try {
+    const payload = { action: 'restoreBackup', payments: data.payments, budget: Array.isArray(data.budget) ? data.budget : [] };
+    if (Array.isArray(data.financing)) payload.financing = data.financing; // alte Backups ohne financing bleiben kompatibel
+    const res = await apiPost(payload);
+    if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
+    setSyncStatus('Backup wiederhergestellt', true);
+    toast(`Restore: ${res.restored.payments} Zahlungen, ${res.restored.budget} Budgets${res.restored.financing != null ? ', ' + res.restored.financing + ' Finanzierungen' : ''}`);
+    await loadAll();
+  } catch (err) {
+    if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
+    toast('Restore fehlgeschlagen: ' + err.message, 'error');
+  }
+}
+
+/* ------------------------------ Tabs / Theme / Menü ---------------------- */
+function switchTab(tab) {
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + tab));
+  $$('.nav-item[data-tab], .tab-btn[data-tab]').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
+  const t = TAB_TITLES[tab];
+  if (t) { $('#pageTitle').textContent = t[0]; $('#pageSubtitle').textContent = t[1]; }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (tab === 'auswertungen') renderAuswertungen();
+  else if (tab === 'zahlungen') { renderZahlungenChips(); renderTransactions(); }
+  else if (tab === 'offen') renderOffen();
+  else if (tab === 'uebersicht') renderUebersicht();
+  else if (tab === 'budget') renderBudgetEditor();
+  else if (tab === 'finanzierung') renderFinanzierung();
+}
+
+function toggleTheme() {
+  const dark = document.documentElement.classList.toggle('dark');
+  try { localStorage.setItem(LS_THEME, dark ? 'dark' : 'light'); } catch (e) {}
+  if ($('#view-auswertungen').classList.contains('active')) renderAuswertungen();
+}
+
+function openMenu() { const m = $('#menuModal'); m.classList.remove('hidden'); m.classList.add('flex'); icons(); }
+function closeMenu() { const m = $('#menuModal'); m.classList.add('hidden'); m.classList.remove('flex'); }
+
+/* ------------------------------ renderAll / init ------------------------- */
+function renderAll() {
+  renderUebersicht();
+  renderZahlungenChips();
+  renderTransactions();
+  renderOffen();
+  renderBudgetEditor();
+  renderFinanzierung();
+  if ($('#view-auswertungen').classList.contains('active')) renderAuswertungen();
+}
+
+function init() {
+  state.config = loadConfig();
+  $('#fGewerk').innerHTML = GEWERKE.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+  $('#fDatum').value = todayISO();
+
+  // Tag-Input
+  const tagInput = $('#tagInput');
+  tagInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addFormTag(); }
+    else if (e.key === 'Backspace' && !tagInput.value && state.formTags.length) { state.formTags.pop(); renderFormTagChips(); }
+  });
+  tagInput.addEventListener('blur', addFormTag);
+  $('#tagInputWrap').addEventListener('click', () => tagInput.focus());
+  renderFormTagChips();
+
+  // Navigation & Tabs
+  $$('.nav-item[data-tab], .tab-btn[data-tab]').forEach((el) => el.addEventListener('click', () => switchTab(el.dataset.tab)));
+
+  // FAB: Speed-Dial (Zahlung / Rechnung fotografieren)
+  const closeFab = () => { $$('.fab-mini').forEach((b) => b.classList.add('hidden')); };
+  $('#fabBtn').addEventListener('click', () => {
+    const willOpen = $('#fabNew').classList.contains('hidden');
+    $$('.fab-mini').forEach((b) => b.classList.toggle('hidden', !willOpen));
+  });
+  $('#fabNew').addEventListener('click', () => { closeFab(); openPaymentModal(null); });
+  $('#fabCam').addEventListener('click', () => { closeFab(); $('#fabCamInput').click(); });
+  $('#fabCamInput').addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    openPaymentModal(null);           // zuerst Modal öffnen (setzt pendingAttachments zurück)
+    addPendingFiles(files);           // dann Foto(s) anhängen
+  });
+
+  // Menü
+  $('#menuBtn').addEventListener('click', openMenu);
+  $('#menuBtnSide').addEventListener('click', openMenu);
+  $$('#menuModal [data-close-menu]').forEach((el) => el.addEventListener('click', closeMenu));
+  $$('#menuModal [data-goto]').forEach((el) => el.addEventListener('click', () => { closeMenu(); switchTab(el.dataset.goto); }));
+  $('#menuSetupBtn').addEventListener('click', () => { closeMenu(); showSetup(true); });
+  $('#menuThemeBtn').addEventListener('click', () => { closeMenu(); toggleTheme(); });
+
+  // Payment-Modal
+  $$('#paymentModal [data-close-payment]').forEach((el) => el.addEventListener('click', closePaymentModal));
+  $('#paymentForm').addEventListener('submit', submitPayment);
+  $('#deleteBtn').addEventListener('click', () => { if (state.editingId) { closePaymentModal(); deletePayment(state.editingId); } });
+  $('#dupBtn').addEventListener('click', () => {
+    const p = collectPaymentFromForm();
+    closePaymentModal();
+    openPaymentModal({ ...p, ID: null, Titel: (p.Titel || 'Eintrag') + ' (Kopie)', Anhaenge: [] });
+  });
+  bindSegmented('#segStatus', 'segStatus', updateStatusVisibility);
+  bindSegmented('#segPayer', 'segPayer');
+  bindSegmented('#segSplit', 'segSplit');
+
+  // Anhänge im Zahlungs-Modal
+  $('#attachPickBtn').addEventListener('click', () => $('#attachInput').click());
+  $('#attachCamBtn').addEventListener('click', () => $('#attachCamInput').click());
+  $('#attachInput').addEventListener('change', (e) => { addPendingFiles(e.target.files); e.target.value = ''; });
+  $('#attachCamInput').addEventListener('change', (e) => { addPendingFiles(e.target.files); e.target.value = ''; });
+  const drop = $('#attachDrop');
+  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('dragover'); }));
+  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('dragover'); }));
+  drop.addEventListener('drop', (e) => { addPendingFiles(e.dataTransfer.files); });
+
+  // Anhänge-Modal (Vorschau & Schnell-Upload)
+  $$('#attachModal [data-close-attach]').forEach((el) => el.addEventListener('click', closeAttachModal));
+  $('#attachAddBtn').addEventListener('click', () => $('#quickAttachInput').click());
+  $('#quickAttachInput').addEventListener('change', (e) => {
+    const id = state.attachTargetId;
+    const files = e.target.files;
+    e.target.value = '';
+    if (id && files && files.length) uploadFilesToPayment(id, files);
+  });
+
+  // Paid-Modal
+  $$('#paidModal [data-close-paid]').forEach((el) => el.addEventListener('click', closePaidModal));
+  $('#paidForm').addEventListener('submit', submitPaid);
+
+  // Zahlungen: Suche, Sortierung, Klicks (delegiert)
+  $('#searchInput').addEventListener('input', (e) => { state.filter.q = e.target.value; renderTransactions(); });
+  $('#sortSel').addEventListener('change', (e) => { state.sort = e.target.value; renderTransactions(); });
+  $('#offenSearch').addEventListener('input', (e) => { state.offenQ = e.target.value; renderOffen(); });
+  document.addEventListener('click', (e) => {
+    const attachBtn = e.target.closest('[data-attach]');
+    if (attachBtn) { e.stopPropagation(); openAttachModal(attachBtn.dataset.attach); return; }
+    const paidBtn = e.target.closest('[data-paid]');
+    if (paidBtn) { e.stopPropagation(); openPaidModal(paidBtn.dataset.paid); return; }
+    const delBtn = e.target.closest('[data-del]');
+    if (delBtn) { e.stopPropagation(); deletePayment(delBtn.dataset.del); return; }
+    const editCard = e.target.closest('#txList [data-edit], #offenList [data-edit], #geplantList [data-edit]');
+    if (editCard) { const p = state.payments.find((x) => x.ID === editCard.dataset.edit); if (p) openPaymentModal(p); }
+  });
+
+  // Escape schließt das oberste offene Modal
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const open = ['#attachModal', '#paymentModal', '#paidModal', '#menuModal']
+      .map((s) => $(s)).find((m) => m && !m.classList.contains('hidden'));
+    if (!open) return;
+    if (open.id === 'attachModal') closeAttachModal();
+    else if (open.id === 'paymentModal') closePaymentModal();
+    else if (open.id === 'paidModal') closePaidModal();
+    else closeMenu();
+  });
+
+  // Budget / Finanzierung / Backup
+  $('#saveBudgetBtn').addEventListener('click', saveBudget);
+  $('#saveFinBtn').addEventListener('click', saveFinancing);
+  $('#finAddBtn').addEventListener('click', () => {
+    state.financing.push({ ID: 'local-' + Date.now(), Quelle: '', Typ: 'Sonstiges', Rahmen: 0, Notiz: '' });
+    renderFinanzierung();
+    const rows = $$('#finEditor [data-finidx]');
+    const last = rows[rows.length - 1];
+    last?.querySelector('[data-fin="Quelle"]')?.focus();
+  });
+
+  // Backup & Restore
+  $('#exportBtn').addEventListener('click', exportBackup);
+  $('#importBtn').addEventListener('click', () => $('#importFile').click());
+  $('#importFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) restoreBackupFile(f); e.target.value = ''; });
+  $('#refreshBtn').addEventListener('click', loadAll);
+  $('#periodSeg').querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => {
+    $('#periodSeg').querySelectorAll('.seg-btn').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    state.period = b.dataset.value;
+    renderAuswertungen();
+  }));
+
+  // Setup-Formular
+  $('#setupForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const errEl = $('#setupError'); errEl.classList.add('hidden');
+    const scriptUrl = $('#setupUrl').value.trim().replace(/\/+$/, '');
+    const token = $('#setupToken').value.trim();
+    const nameA = $('#setupNameA').value.trim() || 'Person A';
+    const nameB = $('#setupNameB').value.trim() || 'Person B';
+    if (!/^https:\/\/script\.google\.com\/macros\/s\//.test(scriptUrl)) {
+      errEl.textContent = 'Bitte gültige Web-App-URL eingeben (https://script.google.com/macros/s/…/exec).';
+      errEl.classList.remove('hidden'); return;
+    }
+    if (token.length < 8) {
+      errEl.textContent = 'Token muss mind. 8 Zeichen haben (Apps Script: Menü „🏠 Baukosten Hub → Access-Token festlegen“).';
+      errEl.classList.remove('hidden'); return;
+    }
+    const btn = $('#setupSaveBtn');
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Verbindung wird geprüft …';
+    try {
+      saveConfig({ scriptUrl, token, nameA, nameB });
+      const ping = await apiGet();
+      if (ping.ok !== true) throw new ApiError(ping.error || 'ok=false', ping.code || 500);
+      hideSetup(); await loadAll();
+      toast(`Willkommen, ${nameA} & ${nameB}!`);
+    } catch (err) {
+      errEl.textContent = err.code === 401
+        ? 'Zugriffs-Token falsch oder nicht gesetzt (Menü „Access-Token festlegen“, dann neue Version deployen).'
+        : 'Verbindung fehlgeschlagen: ' + err.message;
+      errEl.classList.remove('hidden');
+      localStorage.removeItem(LS_CONFIG); state.config = null;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="link-2" class="w-4 h-4"></i> Verbinden &amp; laden';
+      icons();
+    }
+  });
+
+  // PWA: Service Worker – Query-Param + updateViaCache:'none', damit sw.js selbst
+  // nie aus dem HTTP-Cache kommt (sonst aktualisieren sich Updates nicht zuverlässig)
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=7', { updateViaCache: 'none' }).catch((e) => console.warn(e)));
+  }
+
+  if (state.config?.scriptUrl && state.config?.token) { applyNames(); hideSetup(); loadAll(); }
+  else showSetup(false);
+  icons();
+}
+
+document.addEventListener('DOMContentLoaded', init);
