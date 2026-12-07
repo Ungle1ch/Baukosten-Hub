@@ -140,8 +140,9 @@
     .tag-input-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; cursor: text; }
     .tag-input-wrap input { flex: 1; min-width: 120px; border: none; outline: none; background: transparent; font-size: .95rem; color: inherit; padding: .3rem .2rem; }
 
+    #fabWrap { position: fixed; right: 1.25rem; bottom: 5.5rem; z-index: 45; display: flex; flex-direction: column; align-items: flex-end; gap: .6rem; }
+    @media (min-width: 1024px) { #fabWrap { bottom: 2rem; right: 2rem; } }
     .fab {
-      position: fixed; right: 1.25rem; bottom: 5.5rem; z-index: 45;
       width: 3.75rem; height: 3.75rem; border-radius: 999px;
       background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff;
       display: flex; align-items: center; justify-content: center;
@@ -149,7 +150,30 @@
     }
     .fab:hover { transform: scale(1.07); }
     .fab:active { transform: scale(.96); }
-    @media (min-width: 1024px) { .fab { bottom: 2rem; right: 2rem; } }
+    .fab-mini {
+      width: 3rem; height: 3rem; border-radius: 999px;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(255,255,255,.94); color: #4f46e5;
+      border: 1px solid rgba(148,163,184,.35); box-shadow: 0 8px 22px rgba(15,23,42,.18);
+      transition: transform .15s ease;
+    }
+    html.dark .fab-mini { background: rgba(15,23,42,.92); color: #a5b4fc; }
+    .fab-mini:hover { transform: scale(1.08); }
+
+    .attach-drop { border: 1.5px dashed rgba(148,163,184,.5); border-radius: 1rem; padding: .75rem; transition: border-color .15s ease, background .15s ease; }
+    .attach-drop.dragover { border-color: #6366f1; background: rgba(99,102,241,.08); }
+    .attach-thumb { position: relative; width: 4.25rem; height: 4.25rem; border-radius: .8rem; overflow: hidden; background: rgba(100,116,139,.12); display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; color: #64748b; }
+    html.dark .attach-thumb { color: #94a3b8; }
+    .attach-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .attach-del { position: absolute; top: 2px; right: 2px; width: 1.25rem; height: 1.25rem; border-radius: 999px; background: rgba(244,63,94,.92); color: #fff; font-size: .85rem; line-height: 1; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+    .attach-del:hover { background: #e11d48; }
+
+    details.fold > summary { cursor: pointer; user-select: none; display: flex; align-items: center; gap: .4rem; font-size: .78rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: #64748b; padding: .4rem .25rem; border-radius: .75rem; }
+    html.dark details.fold > summary { color: #94a3b8; }
+    details.fold > summary:hover { color: #4f46e5; }
+    details.fold > summary::-webkit-details-marker { display: none; }
+    details.fold > summary .chev { transition: transform .15s ease; }
+    details.fold[open] > summary .chev { transform: rotate(180deg); }
 
     @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
     .animate-fade-up { animation: fadeUp .35s ease both; }
@@ -245,15 +269,6 @@
             <select id="fGewerk" required class="field"></select>
           </div>
           <div class="sm:col-span-2">
-            <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5" for="fFirma">Firma / Rechnungssteller</label>
-            <input id="fFirma" type="text" list="firmaList" maxlength="200" placeholder="z. B. Massa Haus GmbH" class="field" autocomplete="off" />
-            <datalist id="firmaList"></datalist>
-          </div>
-          <div>
-            <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5" for="fQuelle">Finanzierungsquelle</label>
-            <select id="fQuelle" class="field"><option value="">— keine —</option></select>
-          </div>
-          <div>
             <span class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Status</span>
             <div class="seg w-full" id="segStatus">
               <button type="button" class="seg-btn flex-1 active" data-value="bezahlt">Bezahlt</button>
@@ -269,37 +284,68 @@
             <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5" for="fFaellig">Fällig am</label>
             <input id="fFaellig" type="date" class="field" />
           </div>
-          <div>
-            <span class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Gezahlt von</span>
-            <div class="seg w-full" id="segPayer">
-              <button type="button" class="seg-btn flex-1 active" data-value="A"><span class="payer-name">Person A</span></button>
-              <button type="button" class="seg-btn flex-1" data-value="B"><span class="payer-name">Person B</span></button>
-              <button type="button" class="seg-btn flex-1" data-value="BOTH" title="Von beiden gemeinsam bezahlt (z. B. Gemeinschaftskonto)">Beide</button>
-              <button type="button" class="seg-btn flex-1" data-value="" title="keine Angabe (z. B. bei geplant)">—</button>
+        </div>
+
+        <details class="fold" id="detailsFold">
+          <summary><i data-lucide="chevron-down" class="w-4 h-4 chev"></i> Details &amp; optionale Angaben</summary>
+          <div class="grid sm:grid-cols-2 gap-3 mt-2">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5" for="fFirma">Firma / Rechnungssteller</label>
+              <input id="fFirma" type="text" list="firmaList" maxlength="200" placeholder="z. B. Massa Haus GmbH" class="field" autocomplete="off" />
+              <datalist id="firmaList"></datalist>
+            </div>
+            <div>
+              <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5" for="fQuelle">Finanzierungsquelle</label>
+              <select id="fQuelle" class="field"><option value="">— keine —</option></select>
+            </div>
+            <div>
+              <span class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Gezahlt von</span>
+              <div class="seg w-full" id="segPayer">
+                <button type="button" class="seg-btn flex-1 active" data-value="A"><span class="payer-name">Person A</span></button>
+                <button type="button" class="seg-btn flex-1" data-value="B"><span class="payer-name">Person B</span></button>
+                <button type="button" class="seg-btn flex-1" data-value="BOTH" title="Von beiden gemeinsam bezahlt (z. B. Gemeinschaftskonto)">Beide</button>
+                <button type="button" class="seg-btn flex-1" data-value="" title="keine Angabe (z. B. bei geplant)">—</button>
+              </div>
+            </div>
+            <div>
+              <span class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Aufteilung</span>
+              <div class="seg w-full" id="segSplit">
+                <button type="button" class="seg-btn flex-1 active" data-value="50/50">50/50</button>
+                <button type="button" class="seg-btn flex-1" data-value="100/0" id="segSplitA">100 % <span class="payer-name">A</span></button>
+                <button type="button" class="seg-btn flex-1" data-value="0/100" id="segSplitB">100 % <span class="payer-name">B</span></button>
+              </div>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Tags</label>
+              <div class="field tag-input-wrap" id="tagInputWrap">
+                <span id="tagChips" class="flex flex-wrap gap-1.5"></span>
+                <input id="tagInput" type="text" placeholder="Tag + Enter …" maxlength="30" autocomplete="off" />
+              </div>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5" for="fNotiz">Notiz</label>
+              <textarea id="fNotiz" rows="2" maxlength="500" placeholder="z. B. Rechnung Nr. 2025-114" class="field resize-none"></textarea>
             </div>
           </div>
-          <div>
-            <span class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Aufteilung</span>
-            <div class="seg w-full" id="segSplit">
-              <button type="button" class="seg-btn flex-1 active" data-value="50/50">50/50</button>
-              <button type="button" class="seg-btn flex-1" data-value="100/0" id="segSplitA">100 % <span class="payer-name">A</span></button>
-              <button type="button" class="seg-btn flex-1" data-value="0/100" id="segSplitB">100 % <span class="payer-name">B</span></button>
+        </details>
+
+        <div>
+          <span class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Anhänge (Rechnung, Foto, PDF)</span>
+          <div class="attach-drop" id="attachDrop">
+            <div class="flex gap-2 flex-wrap">
+              <button type="button" class="btn-ghost flex-1 min-w-[8rem]" id="attachPickBtn"><i data-lucide="paperclip" class="w-4 h-4"></i> Dateien wählen</button>
+              <button type="button" class="btn-ghost flex-1 min-w-[8rem]" id="attachCamBtn"><i data-lucide="camera" class="w-4 h-4"></i> Foto aufnehmen</button>
             </div>
-          </div>
-          <div class="sm:col-span-2">
-            <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">Tags</label>
-            <div class="field tag-input-wrap" id="tagInputWrap">
-              <span id="tagChips" class="flex flex-wrap gap-1.5"></span>
-              <input id="tagInput" type="text" placeholder="Tag + Enter …" maxlength="30" autocomplete="off" />
-            </div>
-          </div>
-          <div class="sm:col-span-2">
-            <label class="block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5" for="fNotiz">Notiz</label>
-            <textarea id="fNotiz" rows="2" maxlength="500" placeholder="z. B. Rechnung Nr. 2025-114" class="field resize-none"></textarea>
+            <input type="file" id="attachInput" multiple accept="image/*,application/pdf" class="hidden" />
+            <input type="file" id="attachCamInput" accept="image/*" capture="environment" class="hidden" />
+            <div id="formAttachList" class="flex flex-wrap gap-2 mt-2.5"></div>
+            <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5">Bilder &amp; PDF, max. 10 MB pro Datei – Bilder werden vor dem Upload automatisch verkleinert. Drag &amp; Drop hierher möglich.</p>
           </div>
         </div>
-        <div class="flex gap-2 pt-1">
+
+        <div class="sticky bottom-0 -mx-6 sm:-mx-7 px-6 sm:px-7 py-3 -mb-6 sm:-mb-7 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200/70 dark:border-slate-800 flex gap-2">
           <button type="submit" class="btn-primary flex-1 !py-3" id="submitBtn"><i data-lucide="cloud-upload" class="w-5 h-5"></i> Speichern</button>
+          <button type="button" class="btn-ghost !py-3 hidden" id="dupBtn" title="Als neuen Eintrag duplizieren (ohne Anhänge)"><i data-lucide="copy" class="w-4 h-4"></i> Duplizieren</button>
           <button type="button" class="btn-ghost !py-3 text-rose-500 hidden" id="deleteBtn"><i data-lucide="trash-2" class="w-4 h-4"></i> Löschen</button>
         </div>
       </form>
@@ -335,6 +381,24 @@
       <div id="ausgleichDetail" class="text-sm space-y-2"></div>
       <p class="text-xs text-slate-500 dark:text-slate-400 mt-3">Nur Zahlungen mit Status „bezahlt" werden berücksichtigt.</p>
       <button class="btn-ghost w-full mt-4" data-close-ausgleich>Schließen</button>
+    </div>
+  </div>
+
+  <!-- ======================= ANHÄNGE-MODAL (Vorschau & Upload) ======================= -->
+  <div id="attachModal" class="fixed inset-0 z-[95] hidden items-center justify-center p-4">
+    <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" data-close-attach></div>
+    <div class="card modal-panel relative w-full max-w-md p-6 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-1">
+        <h3 class="text-lg font-extrabold tracking-tight flex items-center gap-2"><i data-lucide="paperclip" class="w-5 h-5 text-indigo-500"></i> Anhänge</h3>
+        <button class="btn-ghost !p-2" data-close-attach title="Schließen"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mb-4 truncate" id="attachModalTitle">…</p>
+      <div id="attachList" class="space-y-2"></div>
+      <div class="flex gap-2 mt-4">
+        <button class="btn-primary flex-1 !py-2.5" id="attachAddBtn"><i data-lucide="plus" class="w-4 h-4"></i> Dateien hinzufügen</button>
+        <input type="file" id="quickAttachInput" multiple accept="image/*,application/pdf" class="hidden" />
+      </div>
+      <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-2">Dateien liegen in Google Drive (Ordner „Baukosten-Hub/Anhänge“). Gelöschte Anhänge landen im Drive-Papierkorb.</p>
     </div>
   </div>
 
@@ -442,9 +506,18 @@
         <!-- ============ TAB 2: ZAHLUNGEN ============ -->
         <section id="view-zahlungen" class="view space-y-4">
           <div class="card p-4 sm:p-5 space-y-2.5">
-            <div class="relative">
-              <i data-lucide="search" class="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
-              <input id="searchInput" type="search" placeholder="Suche: Titel, Firma, Notiz, Tags …" class="field !pl-11" />
+            <div class="flex gap-2 items-center">
+              <div class="relative flex-1">
+                <i data-lucide="search" class="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                <input id="searchInput" type="search" placeholder="Suche: Titel, Firma, Notiz, Tags …" class="field !pl-11" />
+              </div>
+              <select id="sortSel" class="field !w-auto !py-2.5 text-sm shrink-0" title="Sortierung">
+                <option value="date-desc">Datum ↓</option>
+                <option value="date-asc">Datum ↑</option>
+                <option value="amount-desc">Betrag ↓</option>
+                <option value="amount-asc">Betrag ↑</option>
+                <option value="title-asc">Titel A–Z</option>
+              </select>
             </div>
             <div class="filter-row"><span>Status:</span><div class="chips" id="statusChips"></div></div>
             <div class="filter-row"><span>Gewerk:</span><div class="chips" id="gewerkChips"></div></div>
@@ -462,6 +535,10 @@
 
         <!-- ============ TAB 3: OFFEN / GEPLANT ============ -->
         <section id="view-offen" class="view space-y-5">
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+            <input id="offenSearch" type="search" placeholder="Offen / Geplant durchsuchen …" class="field !pl-11" />
+          </div>
           <div class="card p-5 sm:p-6">
             <div class="flex items-center justify-between mb-3">
               <h3 class="font-bold tracking-tight flex items-center gap-2"><i data-lucide="file-clock" class="w-5 h-5 text-amber-500"></i> Offen <span class="text-xs font-semibold text-slate-400">(Rechnung liegt vor)</span></h3>
@@ -586,8 +663,13 @@
       </div>
     </main>
 
-    <!-- FAB: Zahlung erfassen (auf allen Tabs) -->
-    <button class="fab" id="fabBtn" title="Neue Zahlung erfassen"><i data-lucide="plus" class="w-7 h-7"></i></button>
+    <!-- FAB: Schnellaktionen (Speed-Dial) -->
+    <div id="fabWrap">
+      <button class="fab-mini hidden" id="fabCam" title="Rechnung fotografieren"><i data-lucide="camera" class="w-5 h-5"></i></button>
+      <button class="fab-mini hidden" id="fabNew" title="Neue Zahlung erfassen"><i data-lucide="receipt" class="w-5 h-5"></i></button>
+      <button class="fab" id="fabBtn" title="Neu …"><i data-lucide="plus" class="w-7 h-7"></i></button>
+      <input type="file" id="fabCamInput" accept="image/*" capture="environment" class="hidden" />
+    </div>
 
     <!-- Bottom Navigation (Mobile) -->
     <nav class="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/70 dark:border-slate-800/70 bg-white/80 dark:bg-slate-950/80 backdrop-blur-xl flex" style="padding-bottom: env(safe-area-inset-bottom)">

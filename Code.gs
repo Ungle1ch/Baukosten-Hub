@@ -17,10 +17,16 @@
  *   - saveBudget      { budget: [{Gewerk, Geplantes_Budget}] }
  *   - saveFinancing   { financing: [{ID?, Quelle, Typ, Rahmen, Notiz}] }
  *   - restoreBackup   { payments[], budget[], financing?[] }  // ersetzt Daten
+ *   - uploadAttachment   { paymentId, name, mimeType, dataBase64 }  // Datei -> Drive
+ *   - deleteAttachment   { paymentId, driveId }  // Datei -> Papierkorb, Verknüpfung weg
+ *
+ * Anhänge: Dateien liegen in Google Drive (Ordner "Baukosten-Hub/Anhänge"),
+ * Freigabe "jeder mit dem Link" (View). In der Spalte "Anhaenge" der Zahlung
+ * steht ein JSON-Array [{driveId, name, mimeType, size, url}].
  *
  * Blätter (setup() legt an/ergänzt idempotent – löscht/verschiebt NIEMALS):
  *   - Zahlungen:      ID, Datum, Titel, Gewerk, Betrag, Gezahlt_Von, Aufteilung,
- *                     Notiz, Tags, Firma, Status, Faellig_Am, Quelle_ID
+ *                     Notiz, Tags, Firma, Status, Faellig_Am, Quelle_ID, Anhaenge
  *   - Budget_Planung: Gewerk, Geplantes_Budget
  *   - Finanzierung:   ID, Quelle, Typ, Rahmen, Notiz
  *
@@ -32,7 +38,7 @@ var SHEET_PAYMENTS = 'Zahlungen';
 var SHEET_BUDGET = 'Budget_Planung';
 var SHEET_FINANCING = 'Finanzierung';
 
-var PAY_HEADERS = ['ID', 'Datum', 'Titel', 'Gewerk', 'Betrag', 'Gezahlt_Von', 'Aufteilung', 'Notiz', 'Tags', 'Firma', 'Status', 'Faellig_Am', 'Quelle_ID'];
+var PAY_HEADERS = ['ID', 'Datum', 'Titel', 'Gewerk', 'Betrag', 'Gezahlt_Von', 'Aufteilung', 'Notiz', 'Tags', 'Firma', 'Status', 'Faellig_Am', 'Quelle_ID', 'Anhaenge'];
 var BUD_HEADERS = ['Gewerk', 'Geplantes_Budget'];
 var FIN_HEADERS = ['ID', 'Quelle', 'Typ', 'Rahmen', 'Notiz'];
 
@@ -46,6 +52,13 @@ var ALLOWED_AUFTEILUNG = ['50/50', '100/0', '0/100'];
 var STATUS_VALUES = ['bezahlt', 'offen', 'geplant'];
 var FIN_TYPES = ['Eigenkapital', 'Darlehen', 'KfW', 'Förderung', 'Sonstiges'];
 var TOKEN_PROPERTY = 'ACCESS_TOKEN';
+
+/* Anhänge (Drive) */
+var DRIVE_PARENT_NAME = 'Baukosten-Hub';
+var DRIVE_FOLDER_NAME = 'Anhaenge';
+var MAX_ATTACHMENTS = 20;                       // pro Zahlung
+var MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;    // 10 MB dekodiert
+var ALLOWED_ATTACH_MIME = /^(image\/.+|application\/pdf)$/i;
 
 /* ============================ Access-Token =============================== */
 function setAccessToken(token) {
@@ -112,7 +125,89 @@ function setup() {
   var bud = ensureSheet(ss, SHEET_BUDGET, BUD_HEADERS);
   if (bud.getLastRow() < 2) bud.getRange(2, 1, DEFAULT_BUDGET.length, 2).setValues(DEFAULT_BUDGET);
   ensureSheet(ss, SHEET_FINANCING, FIN_HEADERS);
+  try { getAttachmentsFolder(); } catch (e) { Logger.log('Drive-Ordner konnte nicht angelegt werden: ' + e); }
   return ss;
+}
+
+/* ============================ Anhänge (Drive) ============================ */
+
+/** Ordner "Baukosten-Hub/Anhaenge" im Drive – wird angelegt, falls fehlt. */
+function getAttachmentsFolder() {
+  var root = DriveApp.getRootFolder();
+  var parents = root.getFoldersByName(DRIVE_PARENT_NAME);
+  var parent = parents.hasNext() ? parents.next() : root.createFolder(DRIVE_PARENT_NAME);
+  var folders = parent.getFoldersByName(DRIVE_FOLDER_NAME);
+  return folders.hasNext() ? folders.next() : parent.createFolder(DRIVE_FOLDER_NAME);
+}
+
+/** Parst die Anhaenge-Spalte (JSON-String) zu einem sauberen Array. */
+function normalizeAttachments(a) {
+  if (!a) return [];
+  var arr = a;
+  if (typeof a === 'string') {
+    try { arr = JSON.parse(a); } catch (e) { return []; }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr.filter(function (x) { return x && x.driveId; }).slice(0, MAX_ATTACHMENTS)
+    .map(function (x) {
+      return {
+        driveId: String(x.driveId).substring(0, 100),
+        name: String(x.name || 'datei').substring(0, 200),
+        mimeType: String(x.mimeType || '').substring(0, 100),
+        size: Number(x.size || 0),
+        url: String(x.url || '').substring(0, 500)
+      };
+    });
+}
+
+/** Schreibt das Anhaenge-Array als JSON in die Spalte der Zeile. */
+function writeAttachments(sh, row, atts) {
+  var map = headerMap(sh);
+  if (map['Anhaenge'] === undefined) return;
+  sh.getRange(row, map['Anhaenge'] + 1).setValue(JSON.stringify(atts));
+}
+
+function uploadAttachment(paymentId, name, mimeType, dataBase64) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_PAYMENTS);
+  var row = findRowById(sh, paymentId);
+  if (row < 0) throw new Error('Zahlung nicht gefunden: ' + paymentId);
+
+  var mt = String(mimeType || '').substring(0, 100);
+  if (!ALLOWED_ATTACH_MIME.test(mt)) throw new Error('Nicht unterstützter Dateityp: ' + (mt || '(leer)') + ' – nur Bilder und PDF.');
+
+  var bytes;
+  try { bytes = Utilities.base64Decode(String(dataBase64 || '')); }
+  catch (e) { throw new Error('Base64-Daten ungültig.'); }
+  if (!bytes.length) throw new Error('Datei ist leer.');
+  if (bytes.length > MAX_ATTACHMENT_BYTES) throw new Error('Datei zu groß: max. ' + Math.round(MAX_ATTACHMENT_BYTES / 1048576) + ' MB.');
+
+  var p = rowToPayment(readRowAt(sh, row));
+  var atts = normalizeAttachments(p.Anhaenge);
+  if (atts.length >= MAX_ATTACHMENTS) throw new Error('Maximal ' + MAX_ATTACHMENTS + ' Anhänge pro Eintrag.');
+
+  var blob = Utilities.newBlob(bytes, mt, String(name || 'datei').substring(0, 200));
+  var file = getAttachmentsFolder().createFile(blob);
+  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { Logger.log('Sharing fehlgeschlagen: ' + e); }
+
+  var att = { driveId: file.getId(), name: file.getName(), mimeType: file.getMimeType(), size: file.getSize(), url: file.getUrl() };
+  atts.push(att);
+  writeAttachments(sh, row, atts);
+  return att;
+}
+
+function deleteAttachment(paymentId, driveId) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_PAYMENTS);
+  var row = findRowById(sh, paymentId);
+  if (row < 0) throw new Error('Zahlung nicht gefunden: ' + paymentId);
+  var p = rowToPayment(readRowAt(sh, row));
+  var atts = normalizeAttachments(p.Anhaenge);
+  var idx = -1;
+  for (var i = 0; i < atts.length; i++) if (atts[i].driveId === driveId) { idx = i; break; }
+  if (idx < 0) throw new Error('Anhang nicht gefunden: ' + driveId);
+  atts.splice(idx, 1);
+  try { DriveApp.getFileById(driveId).setTrashed(true); } catch (e) { Logger.log('Datei nicht im Drive gefunden: ' + e); }
+  writeAttachments(sh, row, atts);
+  return { remaining: atts.length };
 }
 
 function onOpen() {
@@ -217,6 +312,8 @@ function doPost(e) {
       case 'saveBudget': return jsonResponse({ ok: true, saved: saveBudget(data.budget || []) });
       case 'saveFinancing': return jsonResponse({ ok: true, saved: saveFinancing(data.financing || []) });
       case 'restoreBackup': return jsonResponse({ ok: true, restored: restoreBackup(data.payments || [], data.budget || [], data.financing) });
+      case 'uploadAttachment': return jsonResponse({ ok: true, attachment: uploadAttachment(String(data.paymentId || ''), data.name, data.mimeType, data.dataBase64) });
+      case 'deleteAttachment': return jsonResponse({ ok: true, deleted: deleteAttachment(String(data.paymentId || ''), String(data.driveId || '')) });
       default: return jsonResponse({ ok: false, code: 400, error: 'Unbekannte Aktion: ' + data.action });
     }
   } catch (err) {
@@ -245,7 +342,8 @@ function normalizePayment(p, id) {
     Firma: String(p.Firma || '').trim().substring(0, 200),
     Status: status,
     Faellig_Am: p.Faellig_Am ? normalizeDate(p.Faellig_Am) : '',
-    Quelle_ID: String(p.Quelle_ID || '').trim().substring(0, 100)
+    Quelle_ID: String(p.Quelle_ID || '').trim().substring(0, 100),
+    Anhaenge: JSON.stringify(normalizeAttachments(p.Anhaenge))
   };
 }
 
@@ -264,7 +362,8 @@ function rowToPayment(obj) {
     Firma: String(obj['Firma'] || ''),
     Status: STATUS_VALUES.indexOf(status) >= 0 ? status : 'bezahlt', // Altlasten ohne Status = bezahlt
     Faellig_Am: String(obj['Faellig_Am'] || ''),
-    Quelle_ID: String(obj['Quelle_ID'] || '')
+    Quelle_ID: String(obj['Quelle_ID'] || ''),
+    Anhaenge: normalizeAttachments(obj['Anhaenge'])
   };
 }
 
@@ -330,6 +429,11 @@ function deletePayment(id) {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_PAYMENTS);
   var row = findRowById(sh, id);
   if (row < 0) return false;
+  // Verknüpfte Anhänge landen im Drive-Papierkorb (wiederherstellbar)
+  var p = rowToPayment(readRowAt(sh, row));
+  normalizeAttachments(p.Anhaenge).forEach(function (a) {
+    try { DriveApp.getFileById(a.driveId).setTrashed(true); } catch (e) { Logger.log('Anhang nicht löschbar: ' + e); }
+  });
   sh.deleteRow(row);
   return true;
 }

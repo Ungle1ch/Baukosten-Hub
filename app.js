@@ -1,9 +1,13 @@
 'use strict';
 /* ============================================================================
- * Baukosten Hub – Frontend-Logik v3 (Gesamt-Kostenübersicht)
+ * Baukosten Hub – Frontend-Logik v4 (Gesamt-Kostenübersicht + Anhänge)
  * - 4 Tabs: Übersicht / Zahlungen / Offen-Geplant / Auswertungen + Menü-Seiten
  * - Status bezahlt/offen/geplant, Firma, Fällig am, Finanzierungsquelle
  * - 50/50-Ausgleich als kleine Kachel (nur bezahlte Posten)
+ * - Anhänge (Bilder/PDF) pro Zahlung: Upload nach Google Drive, Vorschau-Modal,
+ *   Schnell-Upload, FAB-Speed-Dial mit Kamera; Bilder clientseitig komprimiert
+ * - UX: verschlanktes Modal (Details-Fold, sticky Footer), Undo beim Löschen,
+ *   Sortierung/Suche, Duplizieren, Escape schließt Modals
  * - Token nur im localStorage; POST als text/plain;charset=utf-8 (CORS-sicher)
  * ========================================================================== */
 
@@ -42,12 +46,17 @@ const state = {
   financing: [],
   filter: { q: '', status: 'Alle', gewerk: 'Alle', person: 'Alle', firma: 'Alle', quelle: 'Alle', tag: 'Alle' },
   period: 'all',              // Auswertungen-Zeitraum
+  sort: 'date-desc',          // Sortierung Tab „Zahlungen“
+  offenQ: '',                 // Suche Tab „Offen/Geplant“
   formTags: [],
   segStatus: 'bezahlt',
   segPayer: 'A',
   segSplit: '50/50',
   editingId: null,
   paidTargetId: null,
+  attachTargetId: null,       // Zahlung, deren Anhänge im Attach-Modal angezeigt werden
+  pendingAttachments: [],     // { file, url } – neue Dateien vor dem Speichern
+  pendingDeleteAtts: [],      // driveIds – bestehende Anhänge, beim Speichern entfernen
   charts: {},                 // name -> Chart
   loading: false
 };
@@ -81,16 +90,70 @@ function todayISO() {
 function parseTags(t) { return String(t || '').split(',').map((x) => x.trim()).filter(Boolean); }
 function icons() { if (window.lucide) window.lucide.createIcons(); }
 
-function toast(msg, type = 'success') {
+function toast(msg, type = 'success', actionLabel = null, onAction = null, duration = 3800) {
   const box = $('#toastContainer');
   const el = document.createElement('div');
   const colors = { success: 'bg-emerald-500', error: 'bg-rose-500', info: 'bg-indigo-600' };
   const ic = { success: 'check-circle-2', error: 'alert-circle', info: 'info' }[type] || 'info';
   el.className = `toast pointer-events-auto flex items-center gap-3 text-white text-sm font-semibold rounded-2xl px-4 py-3 shadow-lg ${colors[type] || colors.info}`;
-  el.innerHTML = `<i data-lucide="${ic}" class="w-5 h-5 shrink-0"></i><span>${esc(msg)}</span>`;
+  el.innerHTML = `<i data-lucide="${ic}" class="w-5 h-5 shrink-0"></i><span class="flex-1">${esc(msg)}</span>` +
+    (actionLabel ? `<button class="underline underline-offset-2 font-extrabold shrink-0">${esc(actionLabel)}</button>` : '');
+  if (actionLabel && onAction) el.querySelector('button').addEventListener('click', () => { onAction(); dismiss(); });
   box.appendChild(el);
   icons();
-  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); }, 3800);
+  const dismiss = () => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); };
+  setTimeout(dismiss, duration);
+}
+
+/* ------------------------------ Anhänge: Helpers ------------------------- */
+
+const MAX_ATTACH_BYTES = 10 * 1024 * 1024; // 10 MB pro Datei (clientseitig)
+
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+function attachFileError(name, file) {
+  if (!/^image\//.test(file.type || '') && file.type !== 'application/pdf') return 'Nur Bilder und PDF erlaubt';
+  if (file.size > MAX_ATTACH_BYTES) return 'Datei ist größer als 10 MB';
+  return null;
+}
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  return btoa(binary);
+}
+
+/** Bild vor dem Upload verkleinern (max. 1600 px, JPEG 82 %), wenn sinnvoll; sonst Original. */
+async function prepareFileForUpload(file) {
+  const mime = file.type || 'application/octet-stream';
+  const name = file.name || 'datei';
+  if (mime.startsWith('image/') && mime !== 'image/gif') {
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      if (scale < 1 || file.size > 1024 * 1024) {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bmp.width * scale));
+        canvas.height = Math.max(1, Math.round(bmp.height * scale));
+        canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.82));
+        bmp.close && bmp.close();
+        if (blob && blob.size < file.size) {
+          const buf = await blob.arrayBuffer();
+          return { name: name.replace(/\.[^.]+$/, '') + '.jpg', mimeType: 'image/jpeg', dataBase64: arrayBufferToBase64(buf) };
+        }
+      }
+    } catch (e) { /* z. B. HEIC im Chrome – Original senden */ }
+  }
+  const buf = await file.arrayBuffer();
+  return { name, mimeType: mime, dataBase64: arrayBufferToBase64(buf) };
 }
 
 function setSyncStatus(text, ok = true) {
@@ -435,7 +498,7 @@ function filteredPayments() {
   const q = state.filter.q.trim().toLowerCase();
   const a = state.config?.nameA, b = state.config?.nameB;
   const finByName = new Map(state.financing.map((f) => [f.Quelle, f.ID]));
-  return state.payments.filter((p) => {
+  const arr = state.payments.filter((p) => {
     if (state.filter.status !== 'Alle' && p.Status !== state.filter.status) return false;
     if (state.filter.gewerk !== 'Alle' && p.Gewerk !== state.filter.gewerk) return false;
     if (state.filter.person !== 'Alle' && p.Gezahlt_Von !== state.filter.person) return false;
@@ -447,7 +510,15 @@ function filteredPayments() {
       if (!hay.includes(q)) return false;
     }
     return true;
-  }).sort((x, y) => String(y.Datum || y.Faellig_Am || '').localeCompare(String(x.Datum || x.Faellig_Am || '')));
+  });
+  const cmp = {
+    'date-desc': (x, y) => String(y.Datum || y.Faellig_Am || '').localeCompare(String(x.Datum || x.Faellig_Am || '')),
+    'date-asc': (x, y) => String(x.Datum || x.Faellig_Am || '').localeCompare(String(y.Datum || y.Faellig_Am || '')),
+    'amount-desc': (x, y) => (Number(y.Betrag) || 0) - (Number(x.Betrag) || 0),
+    'amount-asc': (x, y) => (Number(x.Betrag) || 0) - (Number(y.Betrag) || 0),
+    'title-asc': (x, y) => String(x.Titel || '').localeCompare(String(y.Titel || ''), 'de')
+  }[state.sort] || ((x, y) => String(y.Datum || y.Faellig_Am || '').localeCompare(String(x.Datum || x.Faellig_Am || '')));
+  return arr.sort(cmp);
 }
 
 function txCardHtml(p) {
@@ -458,6 +529,7 @@ function txCardHtml(p) {
   const tags = parseTags(p.Tags);
   const fin = state.financing.find((f) => f.ID === p.Quelle_ID);
   const overdue = isOverdue(p);
+  const atts = Array.isArray(p.Anhaenge) ? p.Anhaenge : [];
   return `
   <div class="card !rounded-2xl p-4 flex items-center gap-3.5 animate-fade-up cursor-pointer hover:ring-2 hover:ring-indigo-400/40 transition" data-edit="${esc(p.ID)}">
     <div class="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
@@ -474,6 +546,7 @@ function txCardHtml(p) {
         ${overdue ? '<span class="badge badge-overdue">überfällig</span>' : ''}
         ${p.Faellig_Am && p.Status !== 'bezahlt' ? `<span>fällig ${esc(fmtDate(p.Faellig_Am))}</span>` : ''}
         ${fin ? `<span class="badge badge-tag"><i data-lucide="landmark" class="w-3 h-3"></i>${esc(fin.Quelle)}</span>` : ''}
+        ${atts.length ? `<span class="badge badge-tag"><i data-lucide="paperclip" class="w-3 h-3"></i>${atts.length}</span>` : ''}
         ${tags.map((t) => `<span class="badge badge-tag">${esc(t)}</span>`).join('')}
       </div>
       ${p.Notiz ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">${esc(p.Notiz)}</div>` : ''}
@@ -481,6 +554,8 @@ function txCardHtml(p) {
     <div class="text-right shrink-0">
       <div class="font-extrabold tracking-tight">${esc(fmtEUR(p.Betrag))}</div>
       <div class="flex gap-1 justify-end mt-1">
+        ${atts.length ? `<button class="btn-ghost !p-1.5 !rounded-lg" data-attach="${esc(p.ID)}" title="${atts.length} Anhang${atts.length > 1 ? 'e' : ''} anzeigen"><i data-lucide="paperclip" class="w-4 h-4"></i></button>` : ''}
+        <button class="btn-ghost !p-1.5 !rounded-lg" data-edit="${esc(p.ID)}" title="Bearbeiten"><i data-lucide="pencil" class="w-4 h-4"></i></button>
         ${p.Status !== 'bezahlt' ? `<button class="btn-ghost !p-1.5 !rounded-lg text-emerald-600" data-paid="${esc(p.ID)}" title="Als bezahlt markieren"><i data-lucide="check" class="w-4 h-4"></i></button>` : ''}
         <button class="btn-ghost !p-1.5 !rounded-lg text-rose-500" data-del="${esc(p.ID)}" title="Löschen"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
       </div>
@@ -498,9 +573,11 @@ function renderTransactions() {
 }
 
 function renderOffen() {
-  const offen = state.payments.filter((p) => p.Status === 'offen')
+  const q = state.offenQ.trim().toLowerCase();
+  const matches = (p) => !q || `${p.Titel || ''} ${p.Firma || ''} ${p.Notiz || ''} ${p.Tags || ''} ${p.Gewerk || ''}`.toLowerCase().includes(q);
+  const offen = state.payments.filter((p) => p.Status === 'offen' && matches(p))
     .sort((x, y) => String(x.Faellig_Am || '9999').localeCompare(String(y.Faellig_Am || '9999')));
-  const geplant = state.payments.filter((p) => p.Status === 'geplant')
+  const geplant = state.payments.filter((p) => p.Status === 'geplant' && matches(p))
     .sort((x, y) => String(x.Faellig_Am || '9999').localeCompare(String(y.Faellig_Am || '9999')));
   $('#sumOffen').textContent = fmtEUR(offen.reduce((s, p) => s + (Number(p.Betrag) || 0), 0));
   $('#sumGeplant').textContent = fmtEUR(geplant.reduce((s, p) => s + (Number(p.Betrag) || 0), 0));
@@ -512,6 +589,7 @@ function renderOffen() {
 function offenItemHtml(p) {
   const overdue = isOverdue(p), soon = !overdue && isDueSoon(p);
   const tags = parseTags(p.Tags);
+  const atts = Array.isArray(p.Anhaenge) ? p.Anhaenge : [];
   return `
   <div class="flex items-center gap-3 p-3.5 rounded-2xl bg-slate-100/70 dark:bg-slate-800/60">
     <div class="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center ${overdue ? 'bg-rose-500/15 text-rose-500' : soon ? 'bg-amber-500/15 text-amber-500' : 'bg-indigo-500/10 text-indigo-500'}">
@@ -529,6 +607,7 @@ function offenItemHtml(p) {
     <div class="text-right shrink-0">
       <div class="font-extrabold">${esc(fmtEUR(p.Betrag))}</div>
       <div class="flex gap-1 justify-end mt-1">
+        ${atts.length ? `<button class="btn-ghost !p-1.5 !rounded-lg" data-attach="${esc(p.ID)}" title="${atts.length} Anhang${atts.length > 1 ? 'e' : ''} anzeigen"><i data-lucide="paperclip" class="w-4 h-4"></i></button>` : ''}
         <button class="btn-ghost !px-2 !py-1 !text-[11px] text-emerald-600 dark:text-emerald-400" data-paid="${esc(p.ID)}"><i data-lucide="check" class="w-3.5 h-3.5"></i> bezahlt</button>
         <button class="btn-ghost !p-1.5 !rounded-lg" data-edit="${esc(p.ID)}" title="Bearbeiten"><i data-lucide="pencil" class="w-4 h-4"></i></button>
       </div>
@@ -746,10 +825,15 @@ function collectFinancingFromEditor() {
 
 /* ------------------------------ Zahlungs-Modal --------------------------- */
 function openPaymentModal(p = null) {
-  state.editingId = p ? p.ID : null;
-  $('#paymentModalTitle').textContent = p ? 'Zahlung bearbeiten' : 'Neue Zahlung';
-  $('#deleteBtn').classList.toggle('hidden', !p);
-  $('#fId').value = p ? p.ID : '';
+  const isEdit = !!(p && p.ID);
+  state.editingId = isEdit ? p.ID : null;
+  state.pendingAttachments.forEach((pa) => URL.revokeObjectURL(pa.url));
+  state.pendingAttachments = [];
+  state.pendingDeleteAtts = [];
+  $('#paymentModalTitle').textContent = isEdit ? 'Zahlung bearbeiten' : 'Neue Zahlung';
+  $('#deleteBtn').classList.toggle('hidden', !isEdit);
+  $('#dupBtn').classList.toggle('hidden', !isEdit);
+  $('#fId').value = isEdit ? p.ID : '';
   $('#fTitel').value = p?.Titel || '';
   $('#fBetrag').value = p ? (Number(p.Betrag) || 0) : '';
   $('#fGewerk').value = p?.Gewerk || GEWERKE[0];
@@ -769,9 +853,11 @@ function openPaymentModal(p = null) {
   // Quellen-Dropdown
   $('#fQuelle').innerHTML = '<option value="">— keine —</option>' + state.financing.map((f) => `<option value="${esc(f.ID)}">${esc(f.Quelle)}</option>`).join('');
   $('#fQuelle').value = p?.Quelle_ID || '';
+  renderFormAttachments();
   const m = $('#paymentModal');
   m.classList.remove('hidden'); m.classList.add('flex');
   icons();
+  setTimeout(() => $('#fTitel').focus(), 60);
 }
 function closePaymentModal() { const m = $('#paymentModal'); m.classList.add('hidden'); m.classList.remove('flex'); state.editingId = null; }
 
@@ -813,6 +899,155 @@ function addFormTag() {
   input.value = ''; renderFormTagChips();
 }
 
+/* ------------------------------ Anhänge: Formular ------------------------- */
+
+function currentEditingPayment() {
+  return state.editingId ? state.payments.find((x) => x.ID === state.editingId) : null;
+}
+
+function renderFormAttachments() {
+  const box = $('#formAttachList');
+  if (!box) return;
+  const p = currentEditingPayment();
+  const existing = ((p && Array.isArray(p.Anhaenge)) ? p.Anhaenge : [])
+    .filter((a) => !state.pendingDeleteAtts.includes(a.driveId));
+  const html = [];
+  existing.forEach((a) => {
+    const isImg = String(a.mimeType || '').startsWith('image/');
+    html.push(`<div class="attach-thumb" data-att-view="${esc(a.driveId)}" title="${esc(a.name)} – öffnen">
+      ${isImg ? `<img src="https://drive.google.com/thumbnail?id=${esc(a.driveId)}&sz=w200" alt="" loading="lazy" />` : `<i data-lucide="file-text" class="w-6 h-6"></i>`}
+      <button type="button" class="attach-del" data-att-del="${esc(a.driveId)}" title="Anhang entfernen">×</button>
+    </div>`);
+  });
+  state.pendingAttachments.forEach((pa, i) => {
+    const isImg = String(pa.file.type || '').startsWith('image/');
+    html.push(`<div class="attach-thumb" title="${esc(pa.file.name)} (${fmtBytes(pa.file.size)}) – neu">
+      ${isImg ? `<img src="${pa.url}" alt="" />` : `<i data-lucide="file-text" class="w-6 h-6"></i>`}
+      <button type="button" class="attach-del" data-pend-del="${i}" title="Entfernen">×</button>
+    </div>`);
+  });
+  box.innerHTML = html.join('') || '<span class="text-xs text-slate-400 dark:text-slate-500">noch keine Anhänge</span>';
+  box.querySelectorAll('[data-att-del]').forEach((b) => b.addEventListener('click', () => {
+    state.pendingDeleteAtts.push(b.dataset.attDel);
+    renderFormAttachments();
+  }));
+  box.querySelectorAll('[data-pend-del]').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.dataset.pendDel);
+    if (state.pendingAttachments[i]) URL.revokeObjectURL(state.pendingAttachments[i].url);
+    state.pendingAttachments.splice(i, 1);
+    renderFormAttachments();
+  }));
+  box.querySelectorAll('[data-att-view]').forEach((b) => b.addEventListener('click', (e) => {
+    if (e.target.closest('.attach-del')) return;
+    const a = ((p && p.Anhaenge) || []).find((x) => x.driveId === b.dataset.attView);
+    if (a && a.url) window.open(a.url, '_blank');
+  }));
+  icons();
+}
+
+function addPendingFiles(fileList) {
+  const files = Array.from(fileList || []);
+  let added = 0;
+  for (const f of files) {
+    const err = attachFileError(f.name, f);
+    if (err) { toast(`„${f.name}“: ${err}`, 'error'); continue; }
+    state.pendingAttachments.push({ file: f, url: URL.createObjectURL(f) });
+    added++;
+  }
+  if (added) renderFormAttachments();
+  return added;
+}
+
+/* ------------------------------ Anhänge: Modal ---------------------------- */
+
+function openAttachModal(id) {
+  const p = state.payments.find((x) => x.ID === id);
+  if (!p) return;
+  state.attachTargetId = id;
+  $('#attachModalTitle').textContent = `${p.Titel} · ${fmtEUR(p.Betrag)}`;
+  renderAttachModalList();
+  const m = $('#attachModal');
+  m.classList.remove('hidden'); m.classList.add('flex');
+  icons();
+}
+
+function closeAttachModal() { const m = $('#attachModal'); m.classList.add('hidden'); m.classList.remove('flex'); state.attachTargetId = null; }
+
+function renderAttachModalList() {
+  const p = state.payments.find((x) => x.ID === state.attachTargetId);
+  const atts = (p && Array.isArray(p.Anhaenge)) ? p.Anhaenge : [];
+  const box = $('#attachList');
+  box.innerHTML = atts.length ? atts.map((a) => {
+    const isImg = String(a.mimeType || '').startsWith('image/');
+    return `<div class="flex items-center gap-3 p-2.5 rounded-2xl bg-slate-100/70 dark:bg-slate-800/60">
+      <button class="w-12 h-12 rounded-xl overflow-hidden shrink-0 flex items-center justify-center bg-white dark:bg-slate-900 ${isImg ? '' : 'text-rose-500'}" data-att-open="${esc(a.driveId)}" title="Öffnen">
+        ${isImg ? `<img src="https://drive.google.com/thumbnail?id=${esc(a.driveId)}&sz=w200" class="w-full h-full object-cover" alt="" loading="lazy" />` : `<i data-lucide="file-text" class="w-6 h-6"></i>`}
+      </button>
+      <div class="min-w-0 flex-1">
+        <div class="text-sm font-semibold truncate">${esc(a.name)}</div>
+        <div class="text-xs text-slate-500 dark:text-slate-400">${esc(a.mimeType || '')}${a.size ? ' · ' + fmtBytes(a.size) : ''}</div>
+      </div>
+      <button class="btn-ghost !p-1.5 !rounded-lg" data-att-open="${esc(a.driveId)}" title="In Drive öffnen"><i data-lucide="external-link" class="w-4 h-4"></i></button>
+      <button class="btn-ghost !p-1.5 !rounded-lg text-rose-500" data-att-del2="${esc(a.driveId)}" title="Anhang löschen (Datei landet im Drive-Papierkorb)"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+    </div>`;
+  }).join('') : '<div class="empty-hint">Keine Anhänge.</div>';
+  box.querySelectorAll('[data-att-open]').forEach((b) => b.addEventListener('click', () => {
+    const a = atts.find((x) => x.driveId === b.dataset.attOpen);
+    if (a && a.url) window.open(a.url, '_blank');
+  }));
+  box.querySelectorAll('[data-att-del2]').forEach((b) => b.addEventListener('click', () => deleteAttachmentFlow(b.dataset.attDel2)));
+  icons();
+}
+
+async function deleteAttachmentFlow(driveId) {
+  const id = state.attachTargetId;
+  if (!id) return;
+  try {
+    const res = await apiPost({ action: 'deleteAttachment', paymentId: id, driveId });
+    if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
+    const p = state.payments.find((x) => x.ID === id);
+    if (p) p.Anhaenge = (Array.isArray(p.Anhaenge) ? p.Anhaenge : []).filter((a) => a.driveId !== driveId);
+    renderAttachModalList();
+    renderAll();
+    toast('Anhang gelöscht (Datei im Drive-Papierkorb wiederherstellbar)');
+  } catch (err) {
+    if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
+    toast('Löschen fehlgeschlagen: ' + err.message, 'error');
+  }
+}
+
+/** Lädt Dateien direkt zu einer bestehenden Zahlung hoch (Schnell-Upload). */
+async function uploadFilesToPayment(id, fileList) {
+  const files = Array.from(fileList || []).filter((f) => !attachFileError(f.name, f));
+  for (const f of Array.from(fileList || [])) {
+    const err = attachFileError(f.name, f);
+    if (err) toast(`„${f.name}“: ${err}`, 'error');
+  }
+  let done = 0;
+  for (const f of files) {
+    try {
+      const prep = await prepareFileForUpload(f);
+      const up = await apiPost({ action: 'uploadAttachment', paymentId: id, name: prep.name, mimeType: prep.mimeType, dataBase64: prep.dataBase64 });
+      if (up.ok !== true) throw new ApiError(up.error || 'Upload fehlgeschlagen', up.code || 500);
+      const p = state.payments.find((x) => x.ID === id);
+      if (p) {
+        p.Anhaenge = Array.isArray(p.Anhaenge) ? p.Anhaenge : [];
+        p.Anhaenge.push(up.attachment);
+      }
+      done++;
+    } catch (err) {
+      if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
+      toast(`Upload „${f.name}“ fehlgeschlagen: ${err.message}`, 'error');
+    }
+  }
+  if (done) {
+    setSyncStatus('Anhänge synchronisiert', true);
+    toast(`${done} Anhang${done > 1 ? 'e' : ''} hochgeladen`);
+  }
+  renderAttachModalList();
+  renderAll();
+}
+
 function collectPaymentFromForm() {
   const a = state.config.nameA, b = state.config.nameB;
   return {
@@ -843,6 +1078,7 @@ async function submitPayment(ev) {
   const old = btn.innerHTML;
   btn.innerHTML = '<span class="spinner"></span> Synchronisieren …';
   try {
+    let targetId = state.editingId;
     if (state.editingId) {
       const res = await apiPost({ action: 'updatePayment', id: state.editingId, payment: p });
       if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
@@ -850,15 +1086,37 @@ async function submitPayment(ev) {
       if (i >= 0) state.payments.splice(i, 1, res.payment);
       toast('Zahlung aktualisiert');
     } else {
-      const temp = { ...p, ID: 'temp-' + Date.now(), Status: p.Status || 'bezahlt' };
+      const temp = { ...p, ID: 'temp-' + Date.now(), Status: p.Status || 'bezahlt', Anhaenge: [] };
       state.payments.unshift(temp);
       renderAll();
       const res = await apiPost({ action: 'addPayment', payment: p });
       if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
       const i = state.payments.findIndex((x) => x.ID === temp.ID);
       if (i >= 0) state.payments.splice(i, 1, res.payment);
+      targetId = res.payment.ID;
       toast('Zahlung gespeichert: ' + fmtEUR(res.payment.Betrag));
     }
+    // Anhänge: markierte bestehende entfernen
+    for (const driveId of state.pendingDeleteAtts) {
+      const r = await apiPost({ action: 'deleteAttachment', paymentId: targetId, driveId });
+      if (r.ok !== true) throw new ApiError(r.error || 'Anhang löschen fehlgeschlagen', r.code || 500);
+      const pi = state.payments.findIndex((x) => x.ID === targetId);
+      if (pi >= 0) state.payments[pi].Anhaenge = (Array.isArray(state.payments[pi].Anhaenge) ? state.payments[pi].Anhaenge : []).filter((a) => a.driveId !== driveId);
+    }
+    // neue Dateien hochladen (Bilder werden vorab verkleinert)
+    const pend = state.pendingAttachments.slice();
+    for (let i = 0; i < pend.length; i++) {
+      btn.innerHTML = `<span class="spinner"></span> Upload ${i + 1}/${pend.length} …`;
+      const prep = await prepareFileForUpload(pend[i].file);
+      const up = await apiPost({ action: 'uploadAttachment', paymentId: targetId, name: prep.name, mimeType: prep.mimeType, dataBase64: prep.dataBase64 });
+      if (up.ok !== true) throw new ApiError(up.error || 'Upload fehlgeschlagen', up.code || 500);
+      const pi = state.payments.findIndex((x) => x.ID === targetId);
+      if (pi >= 0) {
+        state.payments[pi].Anhaenge = Array.isArray(state.payments[pi].Anhaenge) ? state.payments[pi].Anhaenge : [];
+        state.payments[pi].Anhaenge.push(up.attachment);
+      }
+    }
+    if (pend.length) toast(`${pend.length} Anhang${pend.length > 1 ? 'e' : ''} hochgeladen`);
     setSyncStatus('Synchronisiert', true);
     closePaymentModal();
     renderAll();
@@ -911,22 +1169,36 @@ async function submitPaid(ev) {
   }
 }
 
-async function deletePayment(id) {
+function deletePayment(id) {
   if (!id || String(id).startsWith('temp-')) { toast('Wird noch synchronisiert', 'info'); return; }
-  if (!confirm('Diesen Eintrag wirklich löschen?')) return;
+  const p = state.payments.find((x) => x.ID === id);
+  if (!p) return;
   const snapshot = state.payments;
-  state.payments = state.payments.filter((p) => p.ID !== id);
+  // optimistisch entfernen, Server-Löschung nach 6 s (Undo-Fenster)
+  state.payments = state.payments.filter((x) => x.ID !== id);
   renderAll();
-  try {
-    const res = await apiPost({ action: 'deletePayment', id });
-    if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
-    setSyncStatus('Eintrag gelöscht', true);
-    toast('Eintrag gelöscht');
-  } catch (err) {
-    state.payments = snapshot; renderAll();
-    if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
-    toast('Löschen fehlgeschlagen: ' + err.message, 'error');
-  }
+  let cancelled = false;
+  const timer = setTimeout(async () => {
+    if (cancelled) return;
+    try {
+      const res = await apiPost({ action: 'deletePayment', id });
+      if (res.ok !== true) throw new ApiError(res.error || 'Fehler', res.code || 500);
+      setSyncStatus('Eintrag gelöscht', true);
+      toast('Eintrag gelöscht (Anhänge im Drive-Papierkorb)');
+    } catch (err) {
+      if (cancelled) return;
+      state.payments = snapshot; renderAll();
+      if (err.code === 401) { showSetup(true, 'Token ungültig.'); return; }
+      toast('Löschen fehlgeschlagen: ' + err.message, 'error');
+    }
+  }, 6000);
+  toast(`„${p.Titel || 'Eintrag'}“ wird gelöscht …`, 'info', 'Rückgängig', () => {
+    cancelled = true;
+    clearTimeout(timer);
+    state.payments = snapshot;
+    renderAll();
+    toast('Löschen abgebrochen', 'info');
+  }, 6500);
 }
 
 /* ------------------------------ Save Budget / Financing ------------------ */
@@ -1053,7 +1325,22 @@ function init() {
 
   // Navigation & Tabs
   $$('.nav-item[data-tab], .tab-btn[data-tab]').forEach((el) => el.addEventListener('click', () => switchTab(el.dataset.tab)));
-  $('#fabBtn').addEventListener('click', () => openPaymentModal(null));
+
+  // FAB: Speed-Dial (Zahlung / Rechnung fotografieren)
+  const closeFab = () => { $$('.fab-mini').forEach((b) => b.classList.add('hidden')); };
+  $('#fabBtn').addEventListener('click', () => {
+    const willOpen = $('#fabNew').classList.contains('hidden');
+    $$('.fab-mini').forEach((b) => b.classList.toggle('hidden', !willOpen));
+  });
+  $('#fabNew').addEventListener('click', () => { closeFab(); openPaymentModal(null); });
+  $('#fabCam').addEventListener('click', () => { closeFab(); $('#fabCamInput').click(); });
+  $('#fabCamInput').addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    openPaymentModal(null);           // zuerst Modal öffnen (setzt pendingAttachments zurück)
+    addPendingFiles(files);           // dann Foto(s) anhängen
+  });
 
   // Menü
   $('#menuBtn').addEventListener('click', openMenu);
@@ -1067,9 +1354,34 @@ function init() {
   $$('#paymentModal [data-close-payment]').forEach((el) => el.addEventListener('click', closePaymentModal));
   $('#paymentForm').addEventListener('submit', submitPayment);
   $('#deleteBtn').addEventListener('click', () => { if (state.editingId) { closePaymentModal(); deletePayment(state.editingId); } });
+  $('#dupBtn').addEventListener('click', () => {
+    const p = collectPaymentFromForm();
+    closePaymentModal();
+    openPaymentModal({ ...p, ID: null, Titel: (p.Titel || 'Eintrag') + ' (Kopie)', Anhaenge: [] });
+  });
   bindSegmented('#segStatus', 'segStatus', updateStatusVisibility);
   bindSegmented('#segPayer', 'segPayer');
   bindSegmented('#segSplit', 'segSplit');
+
+  // Anhänge im Zahlungs-Modal
+  $('#attachPickBtn').addEventListener('click', () => $('#attachInput').click());
+  $('#attachCamBtn').addEventListener('click', () => $('#attachCamInput').click());
+  $('#attachInput').addEventListener('change', (e) => { addPendingFiles(e.target.files); e.target.value = ''; });
+  $('#attachCamInput').addEventListener('change', (e) => { addPendingFiles(e.target.files); e.target.value = ''; });
+  const drop = $('#attachDrop');
+  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('dragover'); }));
+  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('dragover'); }));
+  drop.addEventListener('drop', (e) => { addPendingFiles(e.dataTransfer.files); });
+
+  // Anhänge-Modal (Vorschau & Schnell-Upload)
+  $$('#attachModal [data-close-attach]').forEach((el) => el.addEventListener('click', closeAttachModal));
+  $('#attachAddBtn').addEventListener('click', () => $('#quickAttachInput').click());
+  $('#quickAttachInput').addEventListener('change', (e) => {
+    const id = state.attachTargetId;
+    const files = e.target.files;
+    e.target.value = '';
+    if (id && files && files.length) uploadFilesToPayment(id, files);
+  });
 
   // Paid-Modal
   $$('#paidModal [data-close-paid]').forEach((el) => el.addEventListener('click', closePaidModal));
@@ -1079,15 +1391,32 @@ function init() {
   $('#ausgleichCard').addEventListener('click', () => { renderAusgleichDetail(); const m = $('#ausgleichModal'); m.classList.remove('hidden'); m.classList.add('flex'); icons(); });
   $$('#ausgleichModal [data-close-ausgleich]').forEach((el) => el.addEventListener('click', () => { const m = $('#ausgleichModal'); m.classList.add('hidden'); m.classList.remove('flex'); }));
 
-  // Zahlungen: Suche, Klicks (delegiert)
+  // Zahlungen: Suche, Sortierung, Klicks (delegiert)
   $('#searchInput').addEventListener('input', (e) => { state.filter.q = e.target.value; renderTransactions(); });
+  $('#sortSel').addEventListener('change', (e) => { state.sort = e.target.value; renderTransactions(); });
+  $('#offenSearch').addEventListener('input', (e) => { state.offenQ = e.target.value; renderOffen(); });
   document.addEventListener('click', (e) => {
+    const attachBtn = e.target.closest('[data-attach]');
+    if (attachBtn) { e.stopPropagation(); openAttachModal(attachBtn.dataset.attach); return; }
     const paidBtn = e.target.closest('[data-paid]');
     if (paidBtn) { e.stopPropagation(); openPaidModal(paidBtn.dataset.paid); return; }
     const delBtn = e.target.closest('[data-del]');
     if (delBtn) { e.stopPropagation(); deletePayment(delBtn.dataset.del); return; }
     const editCard = e.target.closest('#txList [data-edit], #offenList [data-edit], #geplantList [data-edit]');
     if (editCard) { const p = state.payments.find((x) => x.ID === editCard.dataset.edit); if (p) openPaymentModal(p); }
+  });
+
+  // Escape schließt das oberste offene Modal
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const open = ['#attachModal', '#paymentModal', '#paidModal', '#ausgleichModal', '#menuModal']
+      .map((s) => $(s)).find((m) => m && !m.classList.contains('hidden'));
+    if (!open) return;
+    if (open.id === 'attachModal') closeAttachModal();
+    else if (open.id === 'paymentModal') closePaymentModal();
+    else if (open.id === 'paidModal') closePaidModal();
+    else if (open.id === 'ausgleichModal') open.classList.add('hidden'), open.classList.remove('flex');
+    else closeMenu();
   });
 
   // Budget / Finanzierung / Backup
@@ -1106,19 +1435,6 @@ function init() {
   $('#importBtn').addEventListener('click', () => $('#importFile').click());
   $('#importFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) restoreBackupFile(f); e.target.value = ''; });
   $('#refreshBtn').addEventListener('click', loadAll);
-  $('#periodSeg').querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => {
-    $('#periodSeg').querySelectorAll('.seg-btn').forEach((x) => x.classList.remove('active'));
-    b.classList.add('active');
-    state.period = b.dataset.value;
-    renderAuswertungen();
-  }));
-  $('#importBtn').addEventListener('click', () => $('#importFile').click());
-  $('#importFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) restoreBackupFile(f); e.target.value = ''; });
-
-  // Header
-  $('#refreshBtn').addEventListener('click', loadAll);
-
-  // Zeitraum-Filter Auswertungen
   $('#periodSeg').querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => {
     $('#periodSeg').querySelectorAll('.seg-btn').forEach((x) => x.classList.remove('active'));
     b.classList.add('active');
