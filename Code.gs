@@ -47,7 +47,7 @@ var DEFAULT_BUDGET = [
   ['Baunebenkosten', 0], ['Außenanlage', 0], ['Sonstiges', 0]
 ];
 
-var ALLOWED_GEWERKE = ['Grundstück', 'Haus-Abschlag', 'Erdarbeiten', 'Bemusterung', 'Baunebenkosten', 'Außenanlage', 'Sonstiges'];
+var ALLOWED_GEWERKE = ['Grundstück', 'Notar/Grundbuch', 'Haus-Abschlag', 'Erdarbeiten', 'Baunebenkosten', 'Bemusterung', 'Sanitär/Heizung', 'Elektro', 'Küche', 'Fassade/Dach', 'Fenster/Beschattung', 'Innenausbau', 'Außenanlage', 'Finanzierung', 'Versicherung', 'Energie/Förderung', 'Sonstiges'];
 var ALLOWED_AUFTEILUNG = ['50/50', '100/0', '0/100'];
 var STATUS_VALUES = ['bezahlt', 'offen', 'geplant'];
 var FIN_TYPES = ['Eigenkapital', 'Darlehen', 'KfW', 'Förderung', 'Sonstiges'];
