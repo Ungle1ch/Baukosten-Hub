@@ -5,8 +5,8 @@
  *    (damit App-Updates sofort greifen), Cache nur als Offline-Fallback
  *  - Fremdanbieter (CDN, Fonts): CACHE-FIRST, damit die App offline startet
  * ========================================================================== */
-const CACHE_NAME = 'baukosten-hub-v9';
-const SW_VERSION = '9'; // Query-Param fürs Fetch – umgeht den Fastly/Pages-Edge-Cache (max-age=600)
+const CACHE_NAME = 'baukosten-hub-v10';
+const SW_VERSION = '10'; // Query-Param fürs Fetch – umgeht den Fastly/Pages-Edge-Cache (max-age=600)
 
 const APP_SHELL = [
   './',

@@ -29,6 +29,7 @@ reines HTML5/Vanilla-JS/Tailwind (CDN), Chart.js, Lucide Icons – Zero-Build.
 - `Gezahlt_Von`: Name A, Name B, **`Beide`** (= von beiden gemeinsam, z. B. Gemeinschaftskonto → wird in der Ausgleichsrechnung je zur Hälfte A und B zugerechnet) oder leer. Hinweis: „Beide" nicht als Personenname verwenden.
 
 **Blatt `Budget_Planung`:** `Gewerk, Geplantes_Budget`
+- Die App pflegt nur **eine Zeile `Gewerk = „Gesamtbudget“`** – das eine Gesamtbudget des Bauvorhabens. Ältere pro-Gewerk-Zeilen (0 €) bleiben im Blatt erhalten, werden aber ignoriert (Übersicht/Auswertungen zeigen nur Ist-Beträge je Gewerk; „Rest-Budget“ = Gesamtbudget − Ist gesamt).
 
 **Blatt `Finanzierung`:** `ID, Quelle, Typ (Eigenkapital|Darlehen|KfW|Förderung|Sonstiges), Rahmen, Notiz`
 - Abgerufen = Σ bezahlte Zahlungen mit dieser Quelle · Verplant = Σ offen+geplant · Verfügbar = Rahmen − Abgerufen
@@ -66,13 +67,13 @@ Fehler: `{ ok:false, code, error }` (401 = Token-Problem). CORS: POSTs als
 
 - **Tabs:** Übersicht · Zahlungen · Offen/Geplant · Auswertungen (+ FAB-Speed-Dial überall)
 - **FAB (Speed-Dial):** „+“ klappt auf → **Neue Zahlung** oder **📷 Rechnung fotografieren** (Kamera, Foto hängt am neuen Eintrag)
-- **Menü (☰):** Budget-Planung · Finanzierung · Backup & Restore · Setup · Theme
+- **Menü (☰):** Budget-Planung (ein Gesamtbudget-Feld, keine Aufteilung pro Gewerk) · Finanzierung · Backup & Restore · Setup · Theme
 - **Übersicht:** KPIs (Bezahlt / Offen+Geplant inkl. überfällig / Budget / Rest) · Gewerke-Fortschritt (Klick filtert) · Wer hat gezahlt (Balken) · 50/50-Kachel (Klick = Detail-Modal, nur bezahlte Posten) · nächste 5 Fälligkeiten · letzte 5 Zahlungen
 - **Zahlungen:** Filter-Chips (Status, Gewerk, Person, Firma, Quelle, Tags) + Suche + **Sortierung** (Datum/Betrag/Titel) + Summenzeile; Karten mit Stift (bearbeiten), Paperclip (Anhänge), Bezahlt-Haken, Löschen (**Undo-Toast** statt confirm)
 - **Offen/Geplant:** Suche + zwei Abschnitte, Sortierung nach Fälligkeit, überfällig rot / ≤7 Tage orange, „Als bezahlt markieren" (Datum+Person), Paperclip für Anhänge
 - **Zahlungs-Modal:** Pflichtfelder (Titel, Betrag, Gewerk, Status, Datum/Fällig) oben, **Details aufklappbar**, **Anhänge-Bereich** (Dateien wählen / Foto / Drag & Drop, Thumbnails, max. 10 MB, Bilder auto-komprimiert), **sticky Footer** mit Speichern / Duplizieren / Löschen; Escape schließt
 - **Anhänge:** Upload nach Drive (Bilder vorab verkleinert auf max. 1600 px / JPEG 82 %), Paperclip auf Karten öffnet Vorschau-Modal (Bilder inline, PDF in Drive), Schnell-Upload direkt aus dem Modal, Löschen → Drive-Papierkorb
-- **Auswertungen:** Budget vs. Ist je Gewerk · Kostenverlauf (Balken + kumuliert + Budget-Linie) · Personenanteile (Donut + gestapelt je Gewerk) · Top 10 + Tags · Nach Firma · Finanzierung (Balken + Tabelle); Zeitraumfilter (Gesamt / Jahr / 3 Monate)
+- **Auswertungen:** Ist je Gewerk (bezahlt/offen+geplant) · Kostenverlauf (Balken + kumuliert + gestrichelte Gesamtbudget-Linie) · Personenanteile (Donut + gestapelt je Gewerk) · Top 10 + Tags · Nach Firma · Finanzierung (Balken + Tabelle); Zeitraumfilter (Gesamt / Jahr / 3 Monate)
 - **Backup:** JSON v4 inkl. `financing` und `Anhaenge`-Metadaten (`baukosten-backup_YYYY-MM-DD.json`) – Drive-Dateien bleiben über die Drive-ID erhalten
 
 ## 🚀 Deployment
@@ -90,5 +91,3 @@ Fehler: `{ ok:false, code, error }` (401 = Token-Problem). CORS: POSTs als
 - Anhänge werden nicht angezeigt? → Datei-Freigabe „jeder mit dem Link“ wird beim Upload automatisch gesetzt; Vorschau-Bilder laden über `drive.google.com/thumbnail`.
 - Alte Daten verschwunden? → `setup()` ist idempotent; Restore nur über „Backup wiederherstellen" (überschreibt alles, mit Confirm).
 - SW-Cache: v5 lädt `index.html`/`app.js` network-first → nach Push reicht Neuladen (`Strg+F5`).
-
-- **SW-Updates/Rollout:** Pages cached bis zu 10 Min. (Edge). Der Service Worker fetcht eigene Dateien mit `?v=<SW_VERSION>` + `no-store` und registriert sich als `sw.js?v=<SW_VERSION>` – dadurch kommen Updates sofort durch. Auf dem Endgerät ggf. alten SW entfernen (chrome://serviceworker-internals → Unregister) bzw. PWA neu installieren.

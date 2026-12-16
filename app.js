@@ -18,6 +18,10 @@ const GEWERK_ICONS = {
   'Küche': 'utensils-crossed', 'Fassade/Dach': 'warehouse', 'Fenster/Beschattung': 'blinds', 'Innenausbau': 'paint-roller',
   'Außenanlage': 'trees', 'Finanzierung': 'landmark', 'Versicherung': 'shield-check', 'Energie/Förderung': 'leaf', 'Sonstiges': 'layers'
 };
+// Sonderzeile im Blatt „Budget_Planung“: das eine Gesamtbudget des Bauvorhabens
+// (alle anderen Gewerk-Zeilen werden nicht mehr gepflegt und in der Anzeige ignoriert)
+const BUDGET_TOTAL = 'Gesamtbudget';
+
 const SPLIT_LABELS = { '50/50': '50/50', '100/0': '100 % A', '0/100': '100 % B' };
 const STATUS_LABELS = { bezahlt: 'Bezahlt', offen: 'Offen', geplant: 'Geplant' };
 const STATUS_BADGE = { bezahlt: 'badge-paid', offen: 'badge-open', geplant: 'badge-planned' };
@@ -34,7 +38,7 @@ const TAB_TITLES = {
   zahlungen: ['Zahlungen', 'Alle Zahlungen filtern & bearbeiten'],
   offen: ['Offen / Geplant', 'Fälligkeiten im Blick'],
   auswertungen: ['Auswertungen', 'Charts & Analysen'],
-  budget: ['Budget-Planung', 'Soll-Budgets je Gewerk'],
+  budget: ['Budget-Planung', 'Ein Gesamtbudget für das ganze Bauvorhaben'],
   finanzierung: ['Finanzierung', 'Quellen, Rahmen & Abruf'],
   backup: ['Backup & Restore', 'Daten sichern & wiederherstellen']
 };
@@ -274,9 +278,9 @@ function computeStats() {
     parseTags(p.Tags).forEach((t) => { perTag[t] = (perTag[t] || 0) + amt; });
     if (p.Quelle_ID) perQuelle[p.Quelle_ID] = (perQuelle[p.Quelle_ID] || 0) + amt;
   }
-  for (const bu of state.budget) if (perGewerk[bu.Gewerk]) perGewerk[bu.Gewerk].budget = Number(bu.Geplantes_Budget) || 0;
-
-  const totalBudget = state.budget.reduce((s, x) => s + (Number(x.Geplantes_Budget) || 0), 0);
+  // Nur die Sonderzeile „Gesamtbudget“ zählt – alte Gewerk-Zeilen (0 €) werden ignoriert
+  const totalRow = state.budget.find((x) => x.Gewerk === BUDGET_TOTAL);
+  const totalBudget = Number(totalRow && totalRow.Geplantes_Budget) || 0;
   const openPlanned = open + planned;
   const total = paid + openPlanned;
 
@@ -323,7 +327,7 @@ function renderUebersicht() {
   if (s.overdue > 0) { od.textContent = `davon überfällig: ${fmtEUR(s.overdue)}`; od.classList.remove('hidden'); }
   else od.classList.add('hidden');
   $('#kpiBudget').textContent = fmtEUR(s.totalBudget);
-  $('#kpiBudgetSub').textContent = s.totalBudget > 0 ? 'Summe Budget-Planung' : 'kein Budget hinterlegt';
+  $('#kpiBudgetSub').textContent = s.totalBudget > 0 ? 'Gesamtbudget lt. Budget-Planung' : 'kein Budget hinterlegt';
   const restEl = $('#kpiRest');
   restEl.textContent = fmtEUR(s.rest);
   restEl.className = 'text-lg sm:text-2xl font-extrabold tracking-tight ' + (s.rest < 0 ? 'text-rose-500' : 'text-cyan-600 dark:text-cyan-400');
@@ -337,24 +341,22 @@ function renderUebersicht() {
 function renderGewerkProgress(s) {
   const box = $('#gewerkProgress');
   const rows = GEWERKE
-    .map((g) => ({ g, ...s.perGewerk[g] }))
-    .sort((x, y) => (y.budget || 0) - (x.budget || 0));
+    .map((g) => ({ g, ...s.perGewerk[g], used: s.perGewerk[g].paid + s.perGewerk[g].open + s.perGewerk[g].planned }))
+    .sort((x, y) => y.used - x.used);
+  // kein Soll je Gewerk mehr: Balken skalieren am größten Ist-Betrag
+  const maxUsed = Math.max(1, ...rows.map((r) => r.used));
   box.innerHTML = rows.map((r) => {
-    const used = r.paid + r.open + r.planned;
-    const pct = r.budget > 0 ? Math.min(100, (used / r.budget) * 100) : 0;
-    const over = r.budget > 0 && used > r.budget;
-    const paidPct = r.budget > 0 ? Math.min(100, (r.paid / r.budget) * 100) : 0;
-    const openPct = r.budget > 0 ? Math.min(100 - paidPct, ((r.open + r.planned) / r.budget) * 100) : 0;
+    const paidPct = Math.min(100, (r.paid / maxUsed) * 100);
+    const openPct = Math.min(100 - paidPct, ((r.open + r.planned) / maxUsed) * 100);
     return `
       <button class="w-full text-left group" data-gewerk-jump="${esc(r.g)}" title="Zu Zahlungen filtern: ${esc(r.g)}">
         <div class="flex justify-between text-xs mb-1">
           <span class="font-bold flex items-center gap-1.5"><i data-lucide="${GEWERK_ICONS[r.g]}" class="w-3.5 h-3.5 text-slate-400"></i>${esc(r.g)}</span>
-          <span class="${over ? 'text-rose-500 font-bold' : 'text-slate-500 dark:text-slate-400'}">${esc(fmtEUR(used))} von ${esc(fmtEUR(r.budget))} · ${esc(fmtPct(pct))}</span>
+          <span class="text-slate-500 dark:text-slate-400">${esc(fmtEUR(r.used))}</span>
         </div>
         <div class="h-3.5 rounded-full bg-slate-200/70 dark:bg-slate-800 overflow-hidden relative">
           <div class="absolute h-full bg-indigo-500" style="width:${paidPct}%"></div>
           <div class="absolute h-full bg-amber-400/60" style="left:${paidPct}%;width:${openPct}%"></div>
-          ${r.budget > 0 ? `<div class="absolute top-0 bottom-0 w-0.5 bg-slate-500/70" style="left:100%"></div>` : ''}
         </div>
         <div class="text-[10px] text-slate-400 mt-0.5">bezahlt ${esc(fmtEUR(r.paid))} · offen/geplant ${esc(fmtEUR(r.open + r.planned))}</div>
       </button>`;
@@ -566,15 +568,16 @@ function renderAuswertungen() {
     ...extra
   });
 
-  // 1) Budget vs Ist je Gewerk
-  const gw = GEWERKE.map((g) => ({ g, ...s.perGewerk[g] })).filter((r) => r.budget > 0 || r.paid > 0 || r.open > 0 || r.planned > 0).sort((x, y) => y.budget - x.budget);
+  // 1) Ist je Gewerk (kein Soll je Gewerk mehr – nur Gesamtbudget)
+  const gw = GEWERKE.map((g) => ({ g, ...s.perGewerk[g] }))
+    .filter((r) => r.paid > 0 || r.open > 0 || r.planned > 0)
+    .sort((x, y) => (y.paid + y.open + y.planned) - (x.paid + x.open + x.planned));
   const c1 = $('#chBudgetGewerk');
   $('#emptyBudgetGewerk').classList.toggle('hidden', gw.length > 0);
   if (gw.length) {
     state.charts.budgetGewerk = new Chart(c1, {
       type: 'bar',
       data: { labels: gw.map((r) => r.g), datasets: [
-        { label: 'Budget', data: gw.map((r) => r.budget), backgroundColor: 'rgba(148,163,184,0.5)' },
         { label: 'Bezahlt', data: gw.map((r) => r.paid), backgroundColor: COLOR_A },
         { label: 'Offen/Geplant', data: gw.map((r) => r.open + r.planned), backgroundColor: 'rgba(245,158,11,0.75)' }
       ]},
@@ -699,18 +702,16 @@ function renderAuswertungen() {
 /* ------------------------------ Render: Menü-Seiten ---------------------- */
 function renderBudgetEditor() {
   const box = $('#budgetEditor');
-  box.innerHTML = GEWERKE.map((g) => {
-    const cur = Number((state.budget.find((x) => x.Gewerk === g) || {}).Geplantes_Budget) || 0;
-    return `
+  const cur = Number((state.budget.find((x) => x.Gewerk === BUDGET_TOTAL) || {}).Geplantes_Budget) || 0;
+  box.innerHTML = `
       <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0"><i data-lucide="${GEWERK_ICONS[g]}" class="w-5 h-5"></i></div>
-        <label class="text-sm font-semibold flex-1 truncate">${esc(g)}</label>
-        <div class="relative w-36">
-          <input type="number" min="0" step="100" data-gewerk="${esc(g)}" value="${cur}" class="field !pr-8 !py-2 text-right text-sm" inputmode="numeric" />
+        <div class="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0"><i data-lucide="target" class="w-5 h-5"></i></div>
+        <label for="budgetTotalInput" class="text-sm font-semibold flex-1">Gesamtbudget (alle Gewerke zusammen)</label>
+        <div class="relative w-44">
+          <input type="number" min="0" step="1000" id="budgetTotalInput" value="${cur}" class="field !pr-8 !py-2 text-right text-sm" inputmode="numeric" />
           <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">€</span>
         </div>
       </div>`;
-  }).join('');
   updateBudgetEditorTotal();
   box.querySelectorAll('input').forEach((i) => i.addEventListener('input', updateBudgetEditorTotal));
   icons();
@@ -1136,9 +1137,10 @@ function deletePayment(id) {
 /* ------------------------------ Save Budget / Financing ------------------ */
 async function saveBudget() {
   const btn = $('#saveBudgetBtn');
-  const payload = { action: 'saveBudget', budget: GEWERKE.map((g) => ({
-    Gewerk: g, Geplantes_Budget: Number($('#budgetEditor input[data-gewerk="' + CSS.escape(g) + '"]')?.value) || 0
-  })) };
+  const total = Number(String($('#budgetTotalInput')?.value || '').replace(',', '.')) || 0;
+  // Backend ersetzt alle Zeilen: vorhandene (alte) Zeilen mitsenden, damit sie erhalten bleiben
+  const others = state.budget.filter((x) => x.Gewerk !== BUDGET_TOTAL);
+  const payload = { action: 'saveBudget', budget: [...others, { Gewerk: BUDGET_TOTAL, Geplantes_Budget: total }] };
   btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '<span class="spinner"></span> …';
   try {
     const res = await apiPost(payload);
@@ -1408,7 +1410,7 @@ function init() {
   // PWA: Service Worker – Query-Param + updateViaCache:'none', damit sw.js selbst
   // nie aus dem HTTP-Cache kommt (sonst aktualisieren sich Updates nicht zuverlässig)
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' }).catch((e) => console.warn(e)));
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=10', { updateViaCache: 'none' }).catch((e) => console.warn(e)));
   }
 
   if (state.config?.scriptUrl && state.config?.token) { applyNames(); hideSetup(); loadAll(); }

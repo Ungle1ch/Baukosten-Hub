@@ -539,7 +539,7 @@
           </div>
 
           <div class="card p-5 sm:p-6">
-            <h3 class="font-bold tracking-tight flex items-center gap-2 mb-4"><i data-lucide="chart-column" class="w-5 h-5 text-indigo-500"></i> Budget vs. Ist je Gewerk</h3>
+            <h3 class="font-bold tracking-tight flex items-center gap-2 mb-4"><i data-lucide="chart-column" class="w-5 h-5 text-indigo-500"></i> Ist je Gewerk (bezahlt / offen+geplant)</h3>
             <div class="relative h-72"><canvas id="chBudgetGewerk"></canvas></div>
             <div id="emptyBudgetGewerk" class="empty-hint hidden">Noch keine Daten.</div>
           </div>
@@ -591,12 +591,13 @@
 
         <!-- ============ MENÜ-SEITE: BUDGET ============ -->
         <section id="view-budget" class="view">
-          <div class="card p-5 sm:p-6 max-w-3xl">
+          <div class="card p-5 sm:p-6 max-w-xl">
             <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
               <h3 class="font-bold tracking-tight flex items-center gap-2"><i data-lucide="target" class="w-5 h-5 text-indigo-500"></i> Budget-Planung</h3>
               <button class="btn-primary !py-2.5" id="saveBudgetBtn"><i data-lucide="save" class="w-4 h-4"></i> Budget speichern</button>
             </div>
-            <div class="grid sm:grid-cols-2 gap-3" id="budgetEditor"></div>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mb-4">Ein Gesamtbudget für das gesamte Bauvorhaben – ohne Aufteilung auf einzelne Gewerke. Übersicht &amp; Auswertungen zeigen dadurch nur die Ist-Beträge je Gewerk.</p>
+            <div class="space-y-3" id="budgetEditor"></div>
             <p class="text-xs text-slate-500 dark:text-slate-400 mt-3">Gesamtbudget: <span class="font-bold" id="budgetEditorTotal">–</span></p>
           </div>
         </section>
